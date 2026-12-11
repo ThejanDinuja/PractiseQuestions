@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,6 +14,60 @@ import {
   ChevronUp,
 } from "lucide-react";
 import MathText from "./MathText";
+
+function AutoExpandTextarea({
+  value,
+  onChange,
+  onSubmit,
+  placeholder,
+  minRows = 1,
+  maxHeightPx = 260,
+  disabled = false,
+  className = "",
+}) {
+  const textareaRef = useRef(null);
+
+  const resizeTextarea = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const nextHeight = Math.min(el.scrollHeight, maxHeightPx);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > maxHeightPx ? "auto" : "hidden";
+  };
+
+  useEffect(() => {
+    resizeTextarea();
+  }, [value]);
+
+  const handleKeyDown = (e) => {
+    if (e.key === "Enter" && e.shiftKey) {
+      requestAnimationFrame(resizeTextarea);
+      return;
+    }
+
+    if (e.key === "Enter" && !e.shiftKey && typeof onSubmit === "function") {
+      e.preventDefault();
+      onSubmit();
+    }
+  };
+
+  return (
+    <textarea
+      ref={textareaRef}
+      rows={minRows}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => {
+        onChange(e.target.value);
+        resizeTextarea();
+      }}
+      onKeyDown={handleKeyDown}
+      placeholder={placeholder}
+      className={`w-full rounded-xl border border-slate-300 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all resize-none ${className}`}
+    />
+  );
+}
 
 export default function QuestionCard({
   subject,
@@ -225,15 +279,22 @@ export default function QuestionCard({
 
                 <div className="space-y-4 pt-2 border-t border-slate-100">
                   <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                      Final Answer
-                    </label>
-                    <input
-                      type="text"
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                        Final Answer
+                      </label>
+                      <span className="text-[11px] text-slate-400">
+                        Shift + Enter for new line • Enter to check
+                      </span>
+                    </div>
+                    <AutoExpandTextarea
+                      minRows={1}
+                      maxHeightPx={180}
                       value={studentAnswer}
-                      onChange={(e) => setStudentAnswer(e.target.value)}
-                      placeholder="e.g. 12.5 cm, 3/4, x = 4 or x = -2"
-                      className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm sm:text-base focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all"
+                      onChange={setStudentAnswer}
+                      onSubmit={handleCheckAnswer}
+                      placeholder={"(a) 12.5 cm\n(b) x = 4 or x = -2"}
+                      className="px-4 py-2.5 sm:text-base"
                     />
                   </div>
 
@@ -246,12 +307,13 @@ export default function QuestionCard({
                         Show formulas, substitutions & intermediate steps
                       </span>
                     </div>
-                    <textarea
-                      rows={5}
+                    <AutoExpandTextarea
+                      minRows={5}
+                      maxHeightPx={340}
                       value={studentWorking}
-                      onChange={(e) => setStudentWorking(e.target.value)}
+                      onChange={setStudentWorking}
                       placeholder={"Step 1: Write formula or equation...\nStep 2: Substitute values...\nStep 3: Simplify to final answer..."}
-                      className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-mono focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all"
+                      className="px-4 py-3 font-mono"
                     />
                   </div>
                 </div>

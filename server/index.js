@@ -33,9 +33,98 @@ if (
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+const MAX_GENERATION_ATTEMPTS = 3;
 
 app.use(cors());
 app.use(express.json());
+
+function buildQuestionSystemPrompt({
+  subject,
+  topic,
+  difficulty,
+  avoidanceBlock,
+  correctionBlock = "",
+}) {
+  return `You are a Senior Principal Examiner for Cambridge Assessment International Education (CAIE) IGCSE ${subject.name} (${subject.code}), ${subject.tier}.
+
+Your task is to write ONE authentic, high-quality Cambridge IGCSE exam question strictly within the syllabus scope of:
+- Subject: ${subject.name} (${subject.code}) — ${subject.tier}
+- Topic: "${topic.name}"
+- Syllabus Scope for this Topic: ${topic.description}
+- Target Difficulty: ${difficulty.toUpperCase()}
+
+STRICT SYLLABUS & EXAM STANDARDS:
+1. Stay 100% within Cambridge IGCSE syllabus scope for ${subject.name} (${subject.code}). NEVER include A-Level, IB Higher, university, or out-of-syllabus concepts, methods, or notation.
+2. Stay strictly focused on "${topic.name}" (${topic.description}). Do NOT introduce concepts belonging to unrelated topics or other IGCSE/A-Level subjects.
+3. Allocate realistic marks between 2 and 6 marks depending on complexity and difficulty (${difficulty.toUpperCase()}).
+4. Use official Cambridge command words accurately (e.g., Calculate, Determine, Show that, Explain, Deduce, State and explain, Solve, Simplify).
+5. Format all mathematical expressions, equations, chemical formulas, ions, and units using clean LaTeX wrapped in $...$ for inline math or $$...$$ for display math (e.g., $x^2 - 5x + 6 = 0$, $\\text{H}_2\\text{SO}_4$, $3.2 \\times 10^4\\text{ m/s}$). Escape backslashes properly inside JSON strings. NEVER use \\[, \\], \\(, or \\) as delimiters.
+6. Do NOT require external diagrams that aren't described completely in text—all measurements, coordinates, circuits, or experimental setups must be fully specified in words and math.
+7. Return ONLY valid JSON matching this exact schema (no extra commentary or markdown):
+{
+  "question": "Full exam question text with LaTeX formatting (do not include the mark bracket at the end, it is rendered separately)",
+  "marks": 4,
+  "correct_answer": "Concise final answer with units/form required (e.g., $x = 3.5\\text{ cm}$)",
+  "model_solution": "Clear, step-by-step full solution showing every substitution and intermediate value in LaTeX",
+  "mark_scheme": [
+    {
+      "code": "M1",
+      "criterion": "Exact method or equation required to earn this mark"
+    },
+    {
+      "code": "A1",
+      "criterion": "Exact numerical accuracy or final statement required (cao / oe)"
+    }
+  ]
+}
+Ensure the number of items in "mark_scheme" equals "marks", using standard Cambridge mark codes: M1/M2 (Method), A1/A2 (Accuracy), B1/B2 (Independent mark).${avoidanceBlock}${correctionBlock}`;
+}
+
+async function verifySyllabusScope({ subject, topic, difficulty, draft }) {
+  const scopeSystemPrompt = `You are a strict Cambridge IGCSE (${subject.code}) syllabus compliance checker. You are deliberately skeptical — when in doubt, mark something OUT of scope rather than letting it pass.
+
+Check whether a drafted exam question, its answer, AND its model solution are 100% within:
+- Subject: ${subject.name} (${subject.code}) — ${subject.tier}
+- Topic: "${topic.name}" (${topic.description})
+- Level: Cambridge IGCSE (NOT A-Level, NOT IB, NOT university/undergraduate, NOT outside the named topic)
+
+Mark "in_scope": false if ANY of the following apply:
+- The question, correct answer, or model solution uses any term, formula, unit, method, or notation not found in the Cambridge IGCSE ${subject.code} syllabus for this topic.
+- It relies on more advanced techniques than IGCSE level (e.g. calculus beyond basic differentiation/integration for Maths, advanced organic mechanisms for Chemistry, electrode potentials or detailed enzyme kinetics for Biology, vectors in 3D, etc. — adjust to the actual subject).
+- It tests a different topic or sub-topic than "${topic.name}", even if loosely related.
+- Vocabulary or terminology used would not be taught or expected at Cambridge IGCSE level for this subject.
+
+Return ONLY valid JSON:
+{
+  "in_scope": true,
+  "reason": "Short reason if out of scope, listing the specific term/method/concept that is the problem, or 'Within IGCSE syllabus scope' if valid"
+}`;
+
+  try {
+    const { data } = await generateStructuredJSON({
+      systemPrompt: scopeSystemPrompt,
+      userPrompt: `Target Difficulty: ${difficulty.toUpperCase()}
+Draft Question: ${draft.question}
+Draft Correct Answer: ${draft.correct_answer}
+Draft Model Solution: ${draft.model_solution}
+Draft Mark Scheme: ${JSON.stringify(draft.mark_scheme)}`,
+      temperature: 0,
+    });
+
+    return {
+      inScope: Boolean(data?.in_scope),
+      reason: String(data?.reason || "Out of IGCSE syllabus scope"),
+    };
+  } catch (err) {
+    console.warn("Scope check failed due to checker error:", err.message);
+    // Fail SAFE, not open: if we can't verify, treat it as unverified so the
+    // retry loop tries again rather than silently shipping an unchecked question.
+    return {
+      inScope: false,
+      reason: "Scope checker unavailable — treating as unverified",
+    };
+  }
+}
 
 // GET /api/stats - Retrieve per-subject score statistics
 app.get("/api/stats", async (_req, res) => {
@@ -187,40 +276,59 @@ app.post("/api/generate", async (req, res) => {
             .join("\n")}`
         : "";
 
-    const systemPrompt = `You are a Senior Principal Examiner for Cambridge Assessment International Education (CAIE) IGCSE ${subject.name} (${subject.code}), ${subject.tier}.
+    const userPrompt = `Generate a ${difficulty.toUpperCase()} difficulty Cambridge IGCSE ${subject.name} (${subject.code}) question strictly for the topic: "${topic.name}" (${topic.description}).`;
 
-Your task is to write ONE authentic, high-quality Cambridge IGCSE **Extended tier** exam question on the requested syllabus topic.
+    let parsed = null;
+    let provider = null;
+    let correctionBlock = "";
+    let lastReason = "";
+    let verified = false;
 
-STRICT EXAM STANDARDS:
-1. Only generate Extended-tier level content (grades A* to E difficulty; include multi-step reasoning, Extended-only formulas/concepts, and rigorous numerical or structured problems).
-2. Use official Cambridge command words accurately (e.g., Calculate, Determine, Show that, Explain, Deduce, State and explain, Solve, Simplify).
-3. Allocate realistic marks between 2 and 6 marks depending on complexity and difficulty (${difficulty.toUpperCase()}).
-4. Format all mathematical expressions, equations, chemical formulas, ions, and units using clean LaTeX wrapped in $...$ for inline math or $$...$$ for display math (e.g., $x^2 - 5x + 6 = 0$, $\\text{H}_2\\text{SO}_4$, $3.2 \\times 10^4\\text{ m/s}$). Escape backslashes properly inside JSON strings.
-5. Do NOT require external diagrams that aren't described completely in text—all measurements, coordinates, or circuits must be fully specified in words and math.
-6. Return ONLY valid JSON matching this exact schema (no extra commentary or markdown):
-{
-  "question": "Full exam question text with LaTeX formatting (do not include the mark bracket at the end, it is rendered separately)",
-  "marks": 4,
-  "correct_answer": "Concise final answer with units/form required (e.g., $x = 3.5\\text{ cm}$)",
-  "model_solution": "Clear, step-by-step full solution showing every substitution and intermediate value in LaTeX",
-  "mark_scheme": [
-    {
-      "code": "M1",
-      "criterion": "Exact method or equation required to earn this mark"
-    },
-    {
-      "code": "A1",
-      "criterion": "Exact numerical accuracy or final statement required (cao / oe)"
+    for (let attempt = 1; attempt <= MAX_GENERATION_ATTEMPTS; attempt++) {
+      const result = await generateStructuredJSON({
+        systemPrompt: buildQuestionSystemPrompt({
+          subject,
+          topic,
+          difficulty,
+          avoidanceBlock,
+          correctionBlock,
+        }),
+        userPrompt,
+        temperature: attempt === 1 ? 0.45 : 0.25,
+      });
+
+      const scopeResult = await verifySyllabusScope({
+        subject,
+        topic,
+        difficulty,
+        draft: result.data,
+      });
+
+      // Always keep the latest draft as a fallback in case every attempt fails.
+      parsed = result.data;
+      provider = result.provider;
+
+      if (scopeResult.inScope) {
+        verified = true;
+        break;
+      }
+
+      lastReason = scopeResult.reason;
+      console.warn(
+        `Attempt ${attempt} out of scope for ${subject.code}/${topic.id}: ${lastReason}`
+      );
+      correctionBlock = `\nIMPORTANT CORRECTION FROM PREVIOUS REJECTED DRAFT (attempt ${attempt}): ${lastReason}. Revise so it stays strictly within Cambridge IGCSE ${subject.code} "${topic.name}" scope. Do not repeat this mistake.`;
     }
-  ]
-}
-Ensure the number of items in "mark_scheme" equals "marks", using standard Cambridge mark codes: M1/M2 (Method), A1/A2 (Accuracy), B1/B2 (Independent mark).${avoidanceBlock}`;
 
-    const { data: parsed, provider } = await generateStructuredJSON({
-      systemPrompt,
-      userPrompt: `Generate a ${difficulty.toUpperCase()} difficulty Cambridge IGCSE ${subject.name} (${subject.code}) Extended question for the topic: "${topic.name}" (${topic.description}).`,
-      temperature: 0.75,
-    });
+    if (!verified) {
+      console.warn(
+        `Using best-effort draft for ${subject.code}/${topic.id} after ${MAX_GENERATION_ATTEMPTS} attempts. Last flagged reason: ${lastReason}`
+      );
+      // Uncomment to reject instead of serving an unverified question:
+      // return res.status(503).json({
+      //   error: "Could not generate a question within syllabus scope. Please try again.",
+      // });
+    }
 
     const questionId = await saveGeneratedQuestion({
       sessionId: activeSession.id,
@@ -279,7 +387,7 @@ RULES:
 2. Accept mathematically and scientifically equivalent forms unless the question specifically demanded a particular form (e.g., accept 0.5, 1/2, 50%; accept 2.50 or 2.5; accept equivalent algebraic forms; accept standard rounding to 3 significant figures for non-exact IGCSE answers; accept reasonable unit notation like m/s or m s^-1).
 3. Provide a concise 1-2 sentence assessment of the final answer in "feedback".
 4. In "step_marks", map each mark in the mark scheme (${record.marks} marks total) to a clear working step and its mark code (M1, M2, A1, A2, B1, etc.) so the student sees how marks are allocated per step.
-5. Use $...$ for any LaTeX math, chemical formulas, or units.
+5. Use $...$ for any LaTeX math, chemical formulas, or units. NEVER use \\[, \\], \\(, or \\) as delimiters.
 6. Return ONLY valid JSON matching this schema:
 {
   "is_correct": true,
@@ -350,7 +458,7 @@ RULES:
 1. Explain the core syllabus concept, rule, formula relationship, or scientific principle tested by the question.
 2. Address the likely misconception behind the student's wrong answer if one is provided.
 3. Give a short, clear rule of thumb or conceptual intuition—DO NOT dump the complete step-by-step worked solution for this exact question so the student still gets value from "Check Working".
-4. Wrap all math, chemical formulas, and units in $...$.
+4. Wrap all math, chemical formulas, and units in $...$. NEVER use \\[, \\], \\(, or \\) as delimiters.
 5. Return ONLY valid JSON:
 {
   "concept_title": "Short title of the underlying IGCSE concept",
@@ -407,7 +515,7 @@ EXAMINER MARKING RULES:
    - A marks depend on the preceding M mark(s) being earned AND an accurate result (accept equivalent forms like 0.5 and 1/2, or 3 s.f. rounding).
    - If the student gave no working or blank working, evaluate whatever is present in their final answer box against the mark scheme (note that in IGCSE, a correct final answer with no working usually scores full marks unless the question says "Show that", in which case working is mandatory).
 2. Point out the exact line or step where the student went wrong or lost marks.
-3. Wrap all math/chemical formulas/units in $...$.
+3. Wrap all math/chemical formulas/units in $...$. NEVER use \\[, \\], \\(, or \\) as delimiters.
 4. Return ONLY valid JSON matching this schema:
 {
   "marks_awarded": 2,

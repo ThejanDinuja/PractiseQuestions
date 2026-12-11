@@ -60,7 +60,7 @@ async function ensureInitialized() {
       `CREATE INDEX IF NOT EXISTS idx_history_session
        ON question_history (session_id, created_at DESC)`,
       `INSERT OR IGNORE INTO subject_stats (subject_code, attempted, correct, marks_earned, marks_possible)
-       VALUES ('0580', 0, 0, 0, 0), ('0625', 0, 0, 0, 0), ('0620', 0, 0, 0, 0)`,
+       VALUES ('0580', 0, 0, 0, 0), ('0625', 0, 0, 0, 0), ('0620', 0, 0, 0, 0), ('0606', 0, 0, 0, 0), ('0610', 0, 0, 0, 0)`,
     ],
     "write"
   );

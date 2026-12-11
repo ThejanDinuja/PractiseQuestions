@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrowRight, BookOpen } from "lucide-react";
 import { SYLLABI } from "../syllabus";
 
-export default function HomePage({ stats }) {
+export default function HomePage({ stats = {} }) {
   return (
     <div className="space-y-8">
       <div className="space-y-2">
