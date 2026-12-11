@@ -25,6 +25,7 @@ export default function QuestionCard({
   onNextQuestion,
   onChangeTopic,
   onStatsUpdate,
+  onSessionsUpdate,
 }) {
   const [studentAnswer, setStudentAnswer] = useState("");
   const [studentWorking, setStudentWorking] = useState("");
@@ -71,6 +72,7 @@ export default function QuestionCard({
       if (!res.ok) throw new Error(data.error || "Failed to check answer.");
       setAnswerResult(data);
       if (data.stats) onStatsUpdate(data.stats);
+      if (data.sessions && onSessionsUpdate) onSessionsUpdate(data.sessions);
     } catch (err) {
       setLocalError(err.message);
     } finally {
@@ -130,6 +132,7 @@ export default function QuestionCard({
       if (!res.ok) throw new Error(data.error || "Failed to check working.");
       setWorkingResult(data);
       if (data.stats) onStatsUpdate(data.stats);
+      if (data.sessions && onSessionsUpdate) onSessionsUpdate(data.sessions);
     } catch (err) {
       setLocalError(err.message);
     } finally {
@@ -310,24 +313,56 @@ export default function QuestionCard({
             ) : (
               <XCircle className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
             )}
-            <div className="space-y-2 flex-1">
-              <h4
-                className={`font-bold text-base ${
-                  answerResult.is_correct ? "text-emerald-900" : "text-rose-900"
-                }`}
-              >
-                {answerResult.is_correct ? "Correct Answer!" : "Not Quite Right"}
-              </h4>
-              <div className="text-sm text-slate-800">
-                <span className="font-semibold">Official Answer: </span>
-                <MathText text={answerResult.correct_answer} />
+            <div className="space-y-3 flex-1">
+              <div className="space-y-1.5">
+                <h4
+                  className={`font-bold text-base ${
+                    answerResult.is_correct ? "text-emerald-900" : "text-rose-900"
+                  }`}
+                >
+                  {answerResult.is_correct ? "Correct Answer!" : "Not Quite Right"}
+                </h4>
+                <div className="text-sm text-slate-800">
+                  <span className="font-semibold">Official Answer: </span>
+                  <MathText text={answerResult.correct_answer} />
+                </div>
+                <p className="text-sm text-slate-700">
+                  <MathText text={answerResult.feedback} />
+                </p>
               </div>
-              <p className="text-sm text-slate-700">
-                <MathText text={answerResult.feedback} />
-              </p>
+
+              {Array.isArray(answerResult.step_marks) && answerResult.step_marks.length > 0 && (
+                <div className="pt-3 border-t border-slate-200/80 space-y-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Working Steps & Mark Allocation
+                  </div>
+                  <div className="space-y-2">
+                    {answerResult.step_marks.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="bg-white/90 rounded-xl border border-slate-200/90 p-3 flex items-start gap-3 text-xs sm:text-sm"
+                      >
+                        <span className="font-extrabold px-2 py-0.5 rounded-md bg-slate-900 text-white shrink-0">
+                          {item.code}
+                        </span>
+                        <div className="space-y-0.5">
+                          <div className="font-medium text-slate-900">
+                            <MathText text={item.step || item.criterion} />
+                          </div>
+                          {item.step && item.criterion && (
+                            <div className="text-xs text-slate-500">
+                              <MathText text={item.criterion} />
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {!answerResult.is_correct && (
-                <div className="pt-2">
+                <div className="pt-1">
                   <button
                     type="button"
                     onClick={handleToggleConcept}
@@ -376,7 +411,7 @@ export default function QuestionCard({
               )}
 
               <p className="text-xs text-slate-500 pt-1">
-                Want to see how marks are awarded step-by-step? Click{" "}
+                Want to grade your own method step-by-step? Click{" "}
                 <span className="font-semibold text-indigo-600">Check Working</span> above.
               </p>
             </div>

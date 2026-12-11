@@ -10,6 +10,10 @@ import {
   getQuestionById,
   recordAttempt,
   resetSubjectStats,
+  getOrCreateActiveSession,
+  createNewSession,
+  getSessionsWithScores,
+  getSessionQuestions,
 } from "./db.js";
 
 dotenv.config();
@@ -25,24 +29,22 @@ const PORT = process.env.PORT || 3001;
 app.use(cors());
 app.use(express.json());
 
-// GET /api/stats - Retrieve per-subject score statistics
-app.get("/api/stats", (_req, res) => {
+app.get("/api/stats", async (_req, res) => {
   try {
-    res.json({ stats: getAllStats() });
+    res.json({ stats: await getAllStats() });
   } catch (err) {
     console.error("Stats error:", err);
     res.status(500).json({ error: "Failed to load statistics." });
   }
 });
 
-// POST /api/stats/reset - Reset score stats for a specific subject
-app.post("/api/stats/reset", (req, res) => {
+app.post("/api/stats/reset", async (req, res) => {
   const { subjectCode } = req.body;
   if (!SYLLABI[subjectCode]) {
     return res.status(400).json({ error: "Invalid subject code." });
   }
   try {
-    const stats = resetSubjectStats(subjectCode);
+    const stats = await resetSubjectStats(subjectCode);
     res.json({ stats });
   } catch (err) {
     console.error("Reset stats error:", err);
@@ -50,25 +52,76 @@ app.post("/api/stats/reset", (req, res) => {
   }
 });
 
-// POST /api/generate - Generate a fresh Cambridge IGCSE Extended question
+app.get("/api/sessions", async (req, res) => {
+  const { subjectCode } = req.query;
+  if (!SYLLABI[subjectCode]) {
+    return res.status(400).json({ error: "Invalid subject code." });
+  }
+  try {
+    const activeSession = await getOrCreateActiveSession(subjectCode);
+    const sessions = await getSessionsWithScores(subjectCode);
+    res.json({ activeSessionId: activeSession.id, sessions });
+  } catch (err) {
+    console.error("Sessions error:", err);
+    res.status(500).json({ error: "Failed to load study sessions." });
+  }
+});
+
+app.post("/api/sessions", async (req, res) => {
+  const { subjectCode, title } = req.body;
+  if (!SYLLABI[subjectCode]) {
+    return res.status(400).json({ error: "Invalid subject code." });
+  }
+  try {
+    const newSession = await createNewSession(subjectCode, title);
+    const sessions = await getSessionsWithScores(subjectCode);
+    res.status(201).json({ session: newSession, sessions });
+  } catch (err) {
+    console.error("Create session error:", err);
+    res.status(500).json({ error: "Failed to create study session." });
+  }
+});
+
+app.get("/api/sessions/:sessionId/questions", async (req, res) => {
+  const sessionId = Number(req.params.sessionId);
+  if (!Number.isInteger(sessionId) || sessionId <= 0) {
+    return res.status(400).json({ error: "Invalid session ID." });
+  }
+  try {
+    const questions = await getSessionQuestions(sessionId);
+    res.json({ questions });
+  } catch (err) {
+    console.error("Session questions error:", err);
+    res.status(500).json({ error: "Failed to load session questions." });
+  }
+});
+
 app.post("/api/generate", async (req, res) => {
-  const { subjectCode, topicId, difficulty = "medium" } = req.body;
+  const { subjectCode, topicId, difficulty = "medium", sessionId } = req.body;
 
   const subject = SYLLABI[subjectCode];
   if (!subject) {
     return res.status(400).json({ error: "Invalid subject selected." });
   }
 
-  const topic = subject.topics.find((t) => t.id === topicId);
+  const isMixedAllTopics = topicId === "mixed-questions";
+  const topic = isMixedAllTopics
+    ? subject.topics[Math.floor(Math.random() * subject.topics.length)]
+    : subject.topics.find((t) => t.id === topicId);
+
   if (!topic) {
     return res.status(400).json({ error: "Invalid topic selected." });
   }
 
-  const previousQuestions = getRecentQuestions(subjectCode, topicId, 25);
+  const activeSession = sessionId
+    ? { id: Number(sessionId) }
+    : await getOrCreateActiveSession(subjectCode);
+
+  const previousQuestions = await getRecentQuestions(subjectCode, topic.id, 25);
   const avoidanceBlock =
     previousQuestions.length > 0
       ? `\nDO NOT repeat or closely paraphrase any of these previously generated questions:\n${previousQuestions
-          .map((q, i) => `${i + 1}.${q.slice(0, 180)}...`)
+          .map((q, i) => `${i + 1}. ${q.slice(0, 180)}...`)
           .join("\n")}`
       : "";
 
@@ -108,9 +161,12 @@ Ensure the number of items in "mark_scheme" equals "marks", using standard Cambr
       temperature: 0.75,
     });
 
-    const questionId = saveGeneratedQuestion({
+    const storedTopicId = isMixedAllTopics ? "mixed-questions" : topic.id;
+
+    const questionId = await saveGeneratedQuestion({
+      sessionId: activeSession.id,
       subjectCode,
-      topicId,
+      topicId: storedTopicId,
       difficulty,
       question: parsed.question,
       marks: Number(parsed.marks),
@@ -121,22 +177,24 @@ Ensure the number of items in "mark_scheme" equals "marks", using standard Cambr
 
     res.json({
       id: questionId,
+      sessionId: activeSession.id,
       subjectCode,
-      topicId,
+      topicId: storedTopicId,
+      sampledTopicName: isMixedAllTopics ? topic.name : undefined,
       difficulty,
       question: parsed.question,
       marks: Number(parsed.marks),
       provider,
+      sessions: await getSessionsWithScores(subjectCode),
     });
   } catch (err) {
     console.error("Generate error:", err);
     res.status(500).json({
-      error: "Failed to generate a question. Check your API keys in server/.env and try again.",
+      error: "Failed to generate a question. Check your API keys and try again.",
     });
   }
 });
 
-// POST /api/check-answer - Check ONLY the final answer (does NOT reveal working)
 app.post("/api/check-answer", async (req, res) => {
   const { questionId, studentAnswer } = req.body;
 
@@ -144,51 +202,63 @@ app.post("/api/check-answer", async (req, res) => {
     return res.status(400).json({ error: "Please enter a final answer first." });
   }
 
-  const record = getQuestionById(questionId);
+  const record = await getQuestionById(questionId);
   if (!record) {
     return res.status(404).json({ error: "Question not found." });
   }
 
   const subject = SYLLABI[record.subject_code];
 
-  const systemPrompt = `You are a Cambridge IGCSE ${subject.name} (${subject.code}) Extended examiner grading ONLY a student's final answer.
+  const systemPrompt = `You are a Cambridge IGCSE ${subject.name} (${subject.code}) Extended examiner grading a student's final answer and listing the working steps with their mark allocations from the mark scheme.
 
 RULES:
 1. Compare the student's final answer against the official correct answer and mark scheme.
 2. Accept mathematically and scientifically equivalent forms unless the question specifically demanded a particular form (e.g., accept 0.5, 1/2, 50%; accept 2.50 or 2.5; accept equivalent algebraic forms; accept standard rounding to 3 significant figures for non-exact IGCSE answers; accept reasonable unit notation like m/s or m s^-1).
-3. Do NOT reveal the step-by-step working or model solution—only evaluate the final answer and give a 1-sentence comment (e.g., noting missing units, rounding error, or confirming accuracy).
-4. Use $...$ for any LaTeX math/units in your feedback.
-5. Return ONLY valid JSON:
+3. Provide a concise 1-2 sentence assessment of the final answer in "feedback".
+4. In "step_marks", map each mark in the mark scheme (${record.marks} marks total) to a clear working step and its mark code (M1, M2, A1, A2, B1, etc.) so the student sees how marks are allocated per step.
+5. Use $...$ for any LaTeX math, chemical formulas, or units.
+6. Return ONLY valid JSON matching this schema:
 {
   "is_correct": true,
-  "feedback": "Brief 1-2 sentence assessment of the final answer without giving away the working steps."
+  "feedback": "Brief 1-2 sentence assessment of the final answer.",
+  "step_marks": [
+    {
+      "code": "M1",
+      "step": "Working step description with LaTeX formula or substitution",
+      "criterion": "What this mark rewards"
+    }
+  ]
 }`;
 
   try {
     const { data: parsed } = await generateStructuredJSON({
       systemPrompt,
-      userPrompt: `Question: ${record.question}
+      userPrompt: `Question (${record.marks} marks): ${record.question}
 Official Correct Answer: ${record.correct_answer}
-Mark Scheme: ${JSON.stringify(record.mark_scheme)}
+Official Mark Scheme: ${JSON.stringify(record.mark_scheme)}
+Model Solution Steps: ${record.model_solution}
 Student's Final Answer: ${studentAnswer}`,
       temperature: 0,
     });
 
     const isCorrect = Boolean(parsed.is_correct);
 
-    const stats = recordAttempt({
+    const stats = await recordAttempt({
       questionId: record.id,
       subjectCode: record.subject_code,
       isCorrect,
       marksEarned: isCorrect ? record.marks : 0,
       marksPossible: record.marks,
+      studentAnswer,
     });
 
     res.json({
       is_correct: isCorrect,
       correct_answer: record.correct_answer,
       feedback: parsed.feedback,
+      step_marks: Array.isArray(parsed.step_marks) ? parsed.step_marks : record.mark_scheme,
       stats,
+      sessions: await getSessionsWithScores(record.subject_code),
     });
   } catch (err) {
     console.error("Check answer error:", err);
@@ -196,11 +266,10 @@ Student's Final Answer: ${studentAnswer}`,
   }
 });
 
-// POST /api/explain-concept - Deeper concept explanation for a wrong final answer (no full solution spoiler)
 app.post("/api/explain-concept", async (req, res) => {
   const { questionId, studentAnswer = "" } = req.body;
 
-  const record = getQuestionById(questionId);
+  const record = await getQuestionById(questionId);
   if (!record) {
     return res.status(404).json({ error: "Question not found." });
   }
@@ -242,7 +311,6 @@ Student's Answer: ${studentAnswer || "(blank)"}`,
   }
 });
 
-// POST /api/check-working - Mark step-by-step working like a Cambridge examiner (M/A/B marks) + full model solution
 app.post("/api/check-working", async (req, res) => {
   const { questionId, studentAnswer = "", studentWorking = "" } = req.body;
 
@@ -250,7 +318,7 @@ app.post("/api/check-working", async (req, res) => {
     return res.status(400).json({ error: "Please enter your working or final answer before checking working." });
   }
 
-  const record = getQuestionById(questionId);
+  const record = await getQuestionById(questionId);
   if (!record) {
     return res.status(404).json({ error: "Question not found." });
   }
@@ -301,12 +369,14 @@ ${studentAnswer.trim() || "(No final answer provided)"}`,
     const marksAwarded = Math.min(record.marks, Math.max(0, Number(parsed.marks_awarded) || 0));
     const isFullyCorrect = marksAwarded === record.marks;
 
-    const stats = recordAttempt({
+    const stats = await recordAttempt({
       questionId: record.id,
       subjectCode: record.subject_code,
       isCorrect: isFullyCorrect,
       marksEarned: marksAwarded,
       marksPossible: record.marks,
+      studentAnswer,
+      studentWorking,
     });
 
     res.json({
@@ -318,6 +388,7 @@ ${studentAnswer.trim() || "(No final answer provided)"}`,
       correct_answer: record.correct_answer,
       model_solution: record.model_solution,
       stats,
+      sessions: await getSessionsWithScores(record.subject_code),
     });
   } catch (err) {
     console.error("Check working error:", err);
@@ -325,6 +396,10 @@ ${studentAnswer.trim() || "(No final answer provided)"}`,
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`IGCSE Practice server running on http://localhost:${PORT}`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`IGCSE Practice server running on http://localhost:${PORT}`);
+  });
+}
+
+export default app;

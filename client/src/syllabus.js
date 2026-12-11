@@ -1,6 +1,7 @@
 export const SYLLABI = {
   "0580": {
     code: "0580",
+    slug: "mathematics",
     name: "Mathematics",
     tier: "Extended (Papers 2 & 4)",
     accent: "indigo",
@@ -18,6 +19,7 @@ export const SYLLABI = {
   },
   "0625": {
     code: "0625",
+    slug: "physics",
     name: "Physics",
     tier: "Extended (Papers 2, 4 & 6)",
     accent: "sky",
@@ -32,6 +34,7 @@ export const SYLLABI = {
   },
   "0620": {
     code: "0620",
+    slug: "chemistry",
     name: "Chemistry",
     tier: "Extended (Papers 2, 4 & 6)",
     accent: "emerald",
@@ -51,3 +54,7 @@ export const SYLLABI = {
     ]
   }
 };
+
+export function getSubjectBySlug(slug) {
+  return Object.values(SYLLABI).find((s) => s.slug === slug) || null;
+}
