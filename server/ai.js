@@ -36,6 +36,64 @@ function extractJSON(text) {
   }
 }
 
+/**
+ * Converts \[ \] and \( \) LaTeX delimiters into $$ $$ and $ $,
+ * since models inconsistently mix delimiter styles even when told not to.
+ * This runs on every AI-generated field before it's saved or returned.
+ */
+function normalizeLatexDelimiters(str) {
+  if (typeof str !== "string") return str;
+  return str
+    .replace(/\\\[/g, "$$")
+    .replace(/\\\]/g, "$$")
+    .replace(/\\\(/g, "$")
+    .replace(/\\\)/g, "$");
+}
+
+function sanitizeFields(obj) {
+  if (!obj || typeof obj !== "object") return obj;
+  const clone = { ...obj };
+
+  for (const key of ["question", "correct_answer", "model_solution"]) {
+    if (clone[key]) clone[key] = normalizeLatexDelimiters(clone[key]);
+  }
+
+  if (Array.isArray(clone.mark_scheme)) {
+    clone.mark_scheme = clone.mark_scheme.map((m) => ({
+      ...m,
+      criterion: normalizeLatexDelimiters(m.criterion),
+    }));
+  }
+
+  // Fields used by /api/check-answer and /api/check-working
+  if (clone.feedback) clone.feedback = normalizeLatexDelimiters(clone.feedback);
+  if (clone.examiner_summary) {
+    clone.examiner_summary = normalizeLatexDelimiters(clone.examiner_summary);
+  }
+  if (clone.explanation) {
+    clone.explanation = normalizeLatexDelimiters(clone.explanation);
+  }
+  if (clone.common_pitfall) {
+    clone.common_pitfall = normalizeLatexDelimiters(clone.common_pitfall);
+  }
+  if (Array.isArray(clone.step_marks)) {
+    clone.step_marks = clone.step_marks.map((s) => ({
+      ...s,
+      step: normalizeLatexDelimiters(s.step),
+      criterion: normalizeLatexDelimiters(s.criterion),
+    }));
+  }
+  if (Array.isArray(clone.mark_breakdown)) {
+    clone.mark_breakdown = clone.mark_breakdown.map((m) => ({
+      ...m,
+      criterion: normalizeLatexDelimiters(m.criterion),
+      comment: normalizeLatexDelimiters(m.comment),
+    }));
+  }
+
+  return clone;
+}
+
 async function withTimeout(runFn, timeoutMs = 20000, label = "AI request") {
   const controller = new AbortController();
   const timer = setTimeout(
@@ -77,7 +135,8 @@ export async function generateStructuredJSON({
         20000,
         "Gemini API"
       );
-      return { data: extractJSON(response.text || ""), provider: "gemini" };
+      const parsed = sanitizeFields(extractJSON(response.text || ""));
+      return { data: parsed, provider: "gemini" };
     } catch (err) {
       console.warn("Gemini API failed, falling back to Groq:", err.message);
       lastError = err;
@@ -107,7 +166,8 @@ export async function generateStructuredJSON({
         "Groq API"
       );
       const raw = completion.choices[0]?.message?.content || "";
-      return { data: extractJSON(raw), provider: "groq" };
+      const parsed = sanitizeFields(extractJSON(raw));
+      return { data: parsed, provider: "groq" };
     } catch (err) {
       console.error("Groq API fallback also failed:", err.message);
       lastError = err;
