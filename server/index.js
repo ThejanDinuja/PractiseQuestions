@@ -68,7 +68,7 @@ app.post("/api/generate", async (req, res) => {
   const avoidanceBlock =
     previousQuestions.length > 0
       ? `\nDO NOT repeat or closely paraphrase any of these previously generated questions:\n${previousQuestions
-          .map((q, i) => `${i + 1}. ${q.slice(0, 180)}...`)
+          .map((q, i) => `${i + 1}.${q.slice(0, 180)}...`)
           .join("\n")}`
       : "";
 
@@ -193,6 +193,52 @@ Student's Final Answer: ${studentAnswer}`,
   } catch (err) {
     console.error("Check answer error:", err);
     res.status(500).json({ error: "Failed to evaluate answer. Please try again." });
+  }
+});
+
+// POST /api/explain-concept - Deeper concept explanation for a wrong final answer (no full solution spoiler)
+app.post("/api/explain-concept", async (req, res) => {
+  const { questionId, studentAnswer = "" } = req.body;
+
+  const record = getQuestionById(questionId);
+  if (!record) {
+    return res.status(404).json({ error: "Question not found." });
+  }
+
+  const subject = SYLLABI[record.subject_code];
+
+  const systemPrompt = `You are a supportive Cambridge IGCSE ${subject.name} (${subject.code}) Extended tutor helping a student understand the underlying concept behind a question they got wrong.
+
+RULES:
+1. Explain the core syllabus concept, rule, formula relationship, or scientific principle tested by the question.
+2. Address the likely misconception behind the student's wrong answer if one is provided.
+3. Give a short, clear rule of thumb or conceptual intuition—DO NOT dump the complete step-by-step worked solution for this exact question so the student still gets value from "Check Working".
+4. Wrap all math, chemical formulas, and units in $...$.
+5. Return ONLY valid JSON:
+{
+  "concept_title": "Short title of the underlying IGCSE concept",
+  "explanation": "Clear 3-5 sentence concept breakdown with LaTeX formatting.",
+  "common_pitfall": "One concise tip on what Extended candidates commonly miss here."
+}`;
+
+  try {
+    const { data: parsed } = await generateStructuredJSON({
+      systemPrompt,
+      userPrompt: `Subject: ${subject.name} (${subject.code}) Extended
+Topic: ${record.topic_id}
+Question: ${record.question}
+Student's Answer: ${studentAnswer || "(blank)"}`,
+      temperature: 0.4,
+    });
+
+    res.json({
+      concept_title: parsed.concept_title,
+      explanation: parsed.explanation,
+      common_pitfall: parsed.common_pitfall,
+    });
+  } catch (err) {
+    console.error("Explain concept error:", err);
+    res.status(500).json({ error: "Failed to load concept explanation. Please try again." });
   }
 });
 

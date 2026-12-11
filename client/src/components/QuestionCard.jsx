@@ -8,6 +8,9 @@ import {
   Loader2,
   AlertCircle,
   Award,
+  Lightbulb,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import MathText from "./MathText";
 
@@ -33,12 +36,19 @@ export default function QuestionCard({
   const [checkingWorking, setCheckingWorking] = useState(false);
   const [localError, setLocalError] = useState("");
 
+  const [showConcept, setShowConcept] = useState(false);
+  const [conceptData, setConceptData] = useState(null);
+  const [loadingConcept, setLoadingConcept] = useState(false);
+
   useEffect(() => {
     setStudentAnswer("");
     setStudentWorking("");
     setAnswerResult(null);
     setWorkingResult(null);
     setLocalError("");
+    setShowConcept(false);
+    setConceptData(null);
+    setLoadingConcept(false);
   }, [questionData?.id]);
 
   const handleCheckAnswer = async () => {
@@ -65,6 +75,37 @@ export default function QuestionCard({
       setLocalError(err.message);
     } finally {
       setCheckingAnswer(false);
+    }
+  };
+
+  const handleToggleConcept = async () => {
+    if (showConcept) {
+      setShowConcept(false);
+      return;
+    }
+
+    setShowConcept(true);
+    if (conceptData) return;
+
+    setLoadingConcept(true);
+    setLocalError("");
+    try {
+      const res = await fetch("/api/explain-concept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questionId: questionData.id,
+          studentAnswer,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load concept explanation.");
+      setConceptData(data);
+    } catch (err) {
+      setLocalError(err.message);
+      setShowConcept(false);
+    } finally {
+      setLoadingConcept(false);
     }
   };
 
@@ -284,6 +325,56 @@ export default function QuestionCard({
               <p className="text-sm text-slate-700">
                 <MathText text={answerResult.feedback} />
               </p>
+
+              {!answerResult.is_correct && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={handleToggleConcept}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-800 bg-white/90 hover:bg-white border border-rose-200 px-3 py-1.5 rounded-lg transition-colors shadow-sm"
+                  >
+                    {loadingConcept ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
+                    )}
+                    {showConcept ? "Hide Concept Explanation" : "Explain Why / Concept"}
+                    {showConcept ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  {showConcept && (
+                    <div className="mt-3 rounded-xl bg-white border border-rose-200/90 p-4 text-sm text-slate-700 space-y-2.5 shadow-sm">
+                      {loadingConcept ? (
+                        <p className="text-xs text-slate-500">
+                          Breaking down the underlying concept...
+                        </p>
+                      ) : (
+                        conceptData && (
+                          <>
+                            <div className="font-bold text-slate-900">
+                              <MathText text={conceptData.concept_title} />
+                            </div>
+                            <div>
+                              <MathText text={conceptData.explanation} />
+                            </div>
+                            {conceptData.common_pitfall && (
+                              <div className="text-xs bg-amber-50 text-amber-900 border border-amber-200 rounded-lg px-3 py-2">
+                                <span className="font-bold">Exam Tip: </span>
+                                <MathText text={conceptData.common_pitfall} />
+                              </div>
+                            )}
+                          </>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <p className="text-xs text-slate-500 pt-1">
                 Want to see how marks are awarded step-by-step? Click{" "}
                 <span className="font-semibold text-indigo-600">Check Working</span> above.
