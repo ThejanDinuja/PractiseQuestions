@@ -45,19 +45,22 @@ function buildQuestionSystemPrompt({
   avoidanceBlock,
   correctionBlock = "",
 }) {
+  const topicScopeText = topic.scope || topic.description;
+
   return `You are a Senior Principal Examiner for Cambridge Assessment International Education (CAIE) IGCSE ${subject.name} (${subject.code}), ${subject.tier}.
 
-Your task is to write ONE authentic, high-quality Cambridge IGCSE exam question strictly within the syllabus scope of:
+Your task is to write ONE authentic, exam-accurate Cambridge IGCSE question strictly within the syllabus scope of:
 - Subject: ${subject.name} (${subject.code}) — ${subject.tier}
-- Topic: "${topic.name}"
-- Syllabus Scope for this Topic: ${topic.description}
+- Selected Topic: "${topic.name}"
+- Topic Overview: ${topic.description}
+- Detailed Cambridge IGCSE Syllabus Scope & Boundaries: ${topicScopeText}
 - Target Difficulty: ${difficulty.toUpperCase()}
 
 STRICT SYLLABUS & EXAM STANDARDS:
-1. Stay 100% within Cambridge IGCSE syllabus scope for ${subject.name} (${subject.code}). NEVER include A-Level, IB Higher, university, or out-of-syllabus concepts, methods, or notation.
-2. Stay strictly focused on "${topic.name}" (${topic.description}). Do NOT introduce concepts belonging to unrelated topics or other IGCSE/A-Level subjects.
+1. Align closely with the detailed Cambridge IGCSE syllabus scope above for "${topic.name}" in ${subject.name} (${subject.code}). Do NOT pull in A-Level, IB Higher, university, or out-of-syllabus concepts, formulas, or techniques.
+2. Stay strictly within "${topic.name}" — do NOT drift into unrelated topics or other subjects' specific subtopics.
 3. Allocate realistic marks between 2 and 6 marks depending on complexity and difficulty (${difficulty.toUpperCase()}).
-4. Use official Cambridge command words accurately (e.g., Calculate, Determine, Show that, Explain, Deduce, State and explain, Solve, Simplify).
+4. Use official Cambridge command words accurately (e.g., Calculate, Determine, Show that, Explain, Deduce, State and explain, Solve, Simplify, Describe).
 5. Format all mathematical expressions, equations, chemical formulas, ions, and units using clean LaTeX wrapped in $...$ for inline math or $$...$$ for display math (e.g., $x^2 - 5x + 6 = 0$, $\\text{H}_2\\text{SO}_4$, $3.2 \\times 10^4\\text{ m/s}$). Escape backslashes properly inside JSON strings. NEVER use \\[, \\], \\(, or \\) as delimiters.
 6. Do NOT require external diagrams that aren't described completely in text—all measurements, coordinates, circuits, or experimental setups must be fully specified in words and math.
 7. Return ONLY valid JSON matching this exact schema (no extra commentary or markdown):
@@ -81,29 +84,32 @@ Ensure the number of items in "mark_scheme" equals "marks", using standard Cambr
 }
 
 async function verifySyllabusScope({ subject, topic, difficulty, draft }) {
+  const topicScopeText = topic.scope || topic.description;
+
   const scopeSystemPrompt = `You are a strict Cambridge IGCSE (${subject.code}) syllabus compliance checker. You are deliberately skeptical — when in doubt, mark something OUT of scope rather than letting it pass.
 
-Check whether a drafted exam question, its answer, AND its model solution are 100% within:
+Verify whether a drafted exam question, its answer, AND its model solution are 100% aligned with:
 - Subject: ${subject.name} (${subject.code}) — ${subject.tier}
-- Topic: "${topic.name}" (${topic.description})
-- Level: Cambridge IGCSE (NOT A-Level, NOT IB, NOT university/undergraduate, NOT outside the named topic)
+- Selected Topic: "${topic.name}"
+- Detailed Syllabus Scope: ${topicScopeText}
+- Level: Cambridge IGCSE (NOT A-Level, NOT post-16/university, NOT outside the selected topic)
 
 Mark "in_scope": false if ANY of the following apply:
-- The question, correct answer, or model solution uses any term, formula, unit, method, or notation not found in the Cambridge IGCSE ${subject.code} syllabus for this topic.
-- It relies on more advanced techniques than IGCSE level (e.g. calculus beyond basic differentiation/integration for Maths, advanced organic mechanisms for Chemistry, electrode potentials or detailed enzyme kinetics for Biology, vectors in 3D, etc. — adjust to the actual subject).
+- The question, answer, or model solution uses any term, formula, unit, or method outside the Cambridge IGCSE syllabus or outside "${topic.name}" as defined in the detailed syllabus scope above.
+- It relies on techniques more advanced than Cambridge IGCSE level for this subject.
 - It tests a different topic or sub-topic than "${topic.name}", even if loosely related.
-- Vocabulary or terminology used would not be taught or expected at Cambridge IGCSE level for this subject.
 
 Return ONLY valid JSON:
 {
   "in_scope": true,
-  "reason": "Short reason if out of scope, listing the specific term/method/concept that is the problem, or 'Within IGCSE syllabus scope' if valid"
+  "reason": "Short reason naming the specific term/method/concept that is the problem if out of scope, or 'Within IGCSE syllabus scope' if valid"
 }`;
 
   try {
     const { data } = await generateStructuredJSON({
       systemPrompt: scopeSystemPrompt,
       userPrompt: `Target Difficulty: ${difficulty.toUpperCase()}
+Topic Scope Being Checked Against: ${topicScopeText}
 Draft Question: ${draft.question}
 Draft Correct Answer: ${draft.correct_answer}
 Draft Model Solution: ${draft.model_solution}
@@ -117,8 +123,8 @@ Draft Mark Scheme: ${JSON.stringify(draft.mark_scheme)}`,
     };
   } catch (err) {
     console.warn("Scope check failed due to checker error:", err.message);
-    // Fail SAFE, not open: if we can't verify, treat it as unverified so the
-    // retry loop tries again rather than silently shipping an unchecked question.
+    // Fail SAFE, not open: an unverified draft should trigger a retry,
+    // not be silently approved.
     return {
       inScope: false,
       reason: "Scope checker unavailable — treating as unverified",
@@ -201,6 +207,11 @@ app.get("/api/sessions/:sessionId/questions", async (req, res) => {
   }
 });
 
+// GET /api/syllabi - Return the full subject/topic syllabus data
+app.get("/api/syllabi", (_req, res) => {
+  res.json({ syllabi: SYLLABI });
+});
+
 // POST /api/generate - Return saved unanswered question for difficulty unless forceSkip=true
 app.post("/api/generate", async (req, res) => {
   const {
@@ -276,7 +287,13 @@ app.post("/api/generate", async (req, res) => {
             .join("\n")}`
         : "";
 
-    const userPrompt = `Generate a ${difficulty.toUpperCase()} difficulty Cambridge IGCSE ${subject.name} (${subject.code}) question strictly for the topic: "${topic.name}" (${topic.description}).`;
+    const topicScopeText = topic.scope || topic.description;
+
+    const userPrompt = `Generate a ${difficulty.toUpperCase()} difficulty Cambridge IGCSE ${subject.name} (${subject.code}) question strictly for the topic: "${topic.name}".
+
+Detailed syllabus scope for this topic: ${topicScopeText}
+
+Stay strictly within this scope — do not include any concept, formula, or method not covered by it.`;
 
     let parsed = null;
     let provider = null;

@@ -5,51 +5,517 @@ export const SYLLABI = {
     name: "Mathematics",
     tier: "Extended (Papers 2 & 4)",
     topics: [
-      { id: "number", name: "Number", description: "Indices, standard form, surds, bounds, percentages, ratio & proportion" },
-      { id: "algebra", name: "Algebra and Graphs", description: "Quadratics, functions, sequences, algebraic fractions, inequalities, differentiation" },
-      { id: "coordinate-geometry", name: "Coordinate Geometry", description: "Straight-line graphs, gradients, parallel & perpendicular lines, midpoints" },
-      { id: "geometry", name: "Geometry", description: "Similarity, congruence, symmetry, angle properties, circle theorems, loci" },
-      { id: "mensuration", name: "Mensuration", description: "Perimeter, area, volume & surface area of prisms, cylinders, spheres, cones, sectors" },
-      { id: "trigonometry", name: "Trigonometry", description: "Pythagoras, SOHCAHTOA, sine & cosine rules, 3D trigonometry, trig graphs" },
-      { id: "vectors-transformations", name: "Vectors and Transformations", description: "Column vectors, vector geometry, reflections, rotations, translations, enlargements" },
-      { id: "probability", name: "Probability", description: "Combined events, tree diagrams, Venn diagrams, conditional probability" },
-      { id: "statistics", name: "Statistics", description: "Histograms, cumulative frequency, quartiles, interquartile range, scatter diagrams" }
+      {
+        id: "1-review-of-number-concepts",
+        name: "1. Review of Number Concepts",
+        description: "Types of number, factors, multiples, primes, HCF/LCM, directed numbers, and order of operations",
+        scope:
+          "Cambridge IGCSE 0580 Number basics: integers, natural/prime/square/cube numbers, factors and multiples, HCF and LCM, directed numbers, order of operations (BODMAS/BIDMAS), and rational vs irrational numbers. Keep strictly at IGCSE level without A-Level number theory or modular arithmetic."
+      },
+      {
+        id: "2-making-sense-of-algebra",
+        name: "2. Making Sense of Algebra",
+        description: "Algebraic notation, substitution, collecting like terms, expanding brackets, and basic factorisation",
+        scope:
+          "Cambridge IGCSE 0580 Algebra foundations: translating word statements into expressions, substituting positive/negative values, simplifying expressions, expanding single/double brackets, and taking out common factors. Do not jump ahead to A-Level polynomial remainder/factor theorems or partial fractions."
+      },
+      {
+        id: "3-lines-angles-and-shapes",
+        name: "3. Lines, Angles and Shapes",
+        description: "Angle rules on lines/triangles/polygons/parallels, triangles, quadrilaterals, and polygons",
+        scope:
+          "Cambridge IGCSE 0580 Geometry angles and shapes: angles at a point, on a straight line, vertically opposite, alternate/corresponding/co-interior angles in parallel lines, angle sum of triangles and polygons, exterior/interior angles, and properties of special quadrilaterals and triangles."
+      },
+      {
+        id: "4-collecting-organising-and-displaying-data",
+        name: "4. Collecting, Organising and Displaying Data",
+        description: "Types of data, frequency tables, bar charts, pictograms, pie charts, and stem-and-leaf diagrams",
+        scope:
+          "Cambridge IGCSE 0580 data presentation: discrete vs continuous and qualitative vs quantitative data, tally/frequency tables, bar charts, pie charts (angle calculations), pictograms, and ordered stem-and-leaf diagrams. Keep distinct from histograms/cumulative frequency or scatter correlation."
+      },
+      {
+        id: "5-fractions-percentages-and-standard-form",
+        name: "5. Fractions, Percentages and Standard Form",
+        description: "Equivalent fractions/decimals/percentages, percentage change, reverse percentages, and standard form",
+        scope:
+          "Cambridge IGCSE 0580 Number calculations: converting fractions, decimals and percentages; percentage of a quantity, percentage increase/decrease, reverse percentages, and writing/calculating with numbers in standard form A x 10^n (1 <= A < 10)."
+      },
+      {
+        id: "6-equations-factors-and-formulas",
+        name: "6. Equations, Factors and Formulas",
+        description: "Linear equations, changing the subject of a formula, and quadratic factorisation",
+        scope:
+          "Cambridge IGCSE 0580: solving linear equations (including brackets and fractions), rearranging formulas (changing the subject, including where the subject appears once or needs factorising out), and factorising quadratics of the form ax^2 + bx + c."
+      },
+      {
+        id: "7-perimeter-area-and-volume",
+        name: "7. Perimeter, Area and Volume",
+        description: "Perimeter and area of 2D shapes, circles/sectors, and surface area & volume of 3D solids",
+        scope:
+          "Cambridge IGCSE 0580 Mensuration: perimeter and area of rectangles, triangles, parallelograms, trapezia, circles, arc length and sector area; surface area and volume of cubes, cuboids, prisms, cylinders, cones, spheres, and pyramids (using standard IGCSE formula conventions)."
+      },
+      {
+        id: "8-introduction-to-probability",
+        name: "8. Introduction to Probability",
+        description: "Probability scale (0 to 1), single events, mutually exclusive events, and expected frequency",
+        scope:
+          "Cambridge IGCSE 0580 basic probability: probability scale, P(event) = favourable/total outcomes, P(not A) = 1 - P(A), mutually exclusive events (addition), relative frequency, and expected frequency = probability x number of trials."
+      },
+      {
+        id: "9-sequences-surds-and-sets",
+        name: "9. Sequences, Surds and Sets",
+        description: "Linear/quadratic sequences and nth term, simplifying/rationalising surds, and set notation/Venn diagrams",
+        scope:
+          "Cambridge IGCSE 0580 (2025-2027): finding the nth term of linear and simple quadratic sequences; simplifying surds and rationalising denominators; set notation (U, n, subset, complement, universal set, empty set) and 2- or 3-set Venn diagrams."
+      },
+      {
+        id: "10-straight-lines-and-quadratic-equations",
+        name: "10. Straight Lines and Quadratic Equations",
+        description: "Gradients, length, midpoint, equation of a straight line, and solving quadratic equations",
+        scope:
+          "Cambridge IGCSE 0580: distance between two points, midpoint, gradient, y = mx + c, parallel/perpendicular gradients; solving quadratic equations by factorising, completing the square, and the quadratic formula. Keep circle equations to 0606 Add Maths."
+      },
+      {
+        id: "11-pythagoras-theorem-and-similar-shapes",
+        name: "11. Pythagoras Theorem and Similar Shapes",
+        description: "Pythagoras' theorem in 2D/3D, congruence, similar triangles/shapes, and area/volume scale factors",
+        scope:
+          "Cambridge IGCSE 0580: Pythagoras' theorem (including 2D/3D right-angled triangles), conditions for congruence, similarity scale factors, and relating linear scale factor k to area ratio k^2 and volume ratio k^3."
+      },
+      {
+        id: "12-averages-and-measures-of-spread",
+        name: "12. Averages and Measures of Spread",
+        description: "Mean, median, mode, range, estimated mean from grouped data, and quartiles/interquartile range",
+        scope:
+          "Cambridge IGCSE 0580 statistics: calculating mean, median, mode, and range for lists/frequency tables; estimating the mean using midpoints of grouped data; finding lower quartile, upper quartile, and interquartile range (IQR)."
+      },
+      {
+        id: "13-understanding-measurements",
+        name: "13. Understanding Measurements",
+        description: "Metric unit conversions, compound measures (speed, density, pressure), and upper/lower bounds",
+        scope:
+          "Cambridge IGCSE 0580: converting metric units of length, mass, volume, area, and time; compound measures (speed = distance/time, density = mass/volume, etc.); upper and lower bounds from rounded measurements and calculations with bounds."
+      },
+      {
+        id: "14-further-solving-of-equations-and-inequalities",
+        name: "14. Further Solving of Equations and Inequalities",
+        description: "Linear/non-linear simultaneous equations, linear inequalities, and quadratic inequalities",
+        scope:
+          "Cambridge IGCSE 0580 Extended: solving simultaneous linear equations and one linear with one non-linear equation; solving linear inequalities and simple quadratic inequalities, and representing solution sets / number lines."
+      },
+      {
+        id: "15-scale-drawings-bearings-and-trigonometry",
+        name: "15. Scale Drawings, Bearings and Trigonometry",
+        description: "Three-figure bearings, SOHCAHTOA, exact trig values, sine/cosine rules, area = 1/2 ab sin C, and 3D trig",
+        scope:
+          "Cambridge IGCSE 0580 Extended trigonometry: three-figure bearings measured clockwise from North; right-angled trigonometry, exact values for 30, 45, 60 degrees, sine rule, cosine rule, triangle area 1/2 ab sin C, and 2D/3D angle/length problems."
+      },
+      {
+        id: "16-scatter-diagrams-and-correlations",
+        name: "16. Scatter Diagrams and Correlations",
+        description: "Plotting/interpreting scatter graphs, positive/negative/no correlation, and lines of best fit",
+        scope:
+          "Cambridge IGCSE 0580: interpreting scatter diagrams, describing positive, negative, or zero correlation (and strength), drawing and using a line of best fit (including passing through the mean point (x-bar, y-bar)), and commenting on extrapolation reliability."
+      },
+      {
+        id: "17-managing-money",
+        name: "17. Managing Money",
+        description: "Simple interest, compound interest, depreciation, profit/loss, currency exchange, and earnings",
+        scope:
+          "Cambridge IGCSE 0580 commercial/financial arithmetic: simple interest I = Prt/100, compound interest/growth/decay A = P(1 +/- r/100)^n, currency conversion, wages/commission/tax/discounts, and percentage profit or loss."
+      },
+      {
+        id: "18-curved-graphs",
+        name: "18. Curved Graphs",
+        description: "Quadratic, cubic, reciprocal, and exponential graphs; tangents/gradients and finding roots via intersections",
+        scope:
+          "Cambridge IGCSE 0580: plotting/sketching and reading values from quadratic, cubic (y = ax^3 + ...), reciprocal (1/x, 1/x^2), and exponential (k^x) graphs; estimating gradient by drawing a tangent; solving equations by drawing a straight line on a curve."
+      },
+      {
+        id: "19-symmetry",
+        name: "19. Symmetry",
+        description: "Lines of symmetry, rotational symmetry order, and symmetry properties of 2D shapes and circle chords",
+        scope:
+          "Cambridge IGCSE 0580: identifying lines of reflective symmetry and order of rotational symmetry in 2D shapes, polygons, and patterns; using symmetry properties of chords and tangents in circles."
+      },
+      {
+        id: "20-histograms-and-cumulative-frequency-diagrams",
+        name: "20. Histograms and Cumulative Frequency Diagrams",
+        description: "Cumulative frequency curves, median/quartiles/IQR/percentiles, and histograms with frequency density",
+        scope:
+          "Cambridge IGCSE 0580 Extended: cumulative frequency tables/curves, median, quartiles, IQR, and values above/below a threshold; histograms with unequal class widths using Frequency Density = Frequency / Class Width."
+      },
+      {
+        id: "21-ratio-rate-and-proportions",
+        name: "21. Ratio, Rate and Proportions",
+        description: "Sharing in a ratio, rate problems, and algebraic direct and inverse proportion",
+        scope:
+          "Cambridge IGCSE 0580 Extended: dividing quantities in a given ratio, constant rates, and setting up algebraic equations for direct proportion (y proportional to x, x^2, x^3, sqrt(x)) and inverse proportion (y proportional to 1/x, 1/x^2, 1/sqrt(x))."
+      },
+      {
+        id: "22-more-equations-formula-and-functions",
+        name: "22. More Equations, Formula and Functions",
+        description: "Algebraic fractions, function notation f(x), composite functions fg(x), inverse f^-1(x), and differentiation",
+        scope:
+          "Cambridge IGCSE 0580 Extended: simplifying/solving algebraic fractions; domain/range/function notation, composite functions gf(x), inverse functions f^-1(x); and differentiating ax^n (finding gradient of curve, equations of tangents/normals, and stationary points)."
+      },
+      {
+        id: "23-transformation-and-vectors",
+        name: "23. Transformation and Vectors",
+        description: "Reflections, rotations, enlargements (positive/negative/fractional scale factors), translations, and 2D vectors",
+        scope:
+          "Cambridge IGCSE 0580 Extended: describing and performing single transformations (reflection, rotation, enlargement with scale factor including negative/fractional, translation); column vectors, vector addition/subtraction, scalar multiples, magnitude |v|, and vector geometry."
+      },
+      {
+        id: "24-probability-using-tree-diagrams-and-venn-diagrams",
+        name: "24. Probability Using Tree Diagrams and Venn Diagrams",
+        description: "Combined events with/without replacement, tree diagrams, and probability from Venn diagrams / conditional events",
+        scope:
+          "Cambridge IGCSE 0580 Extended probability: independent and dependent events (with and without replacement), probability tree diagrams (multiplying along branches, adding across outcomes), and finding probabilities from Venn diagrams including conditional probability."
+      }
     ]
   },
+
   "0625": {
     code: "0625",
     slug: "physics",
     name: "Physics",
     tier: "Extended (Papers 2, 4 & 6)",
     topics: [
-      { id: "motion-forces-energy", name: "Motion, Forces and Energy", description: "Kinematics, momentum, moments, Hooke's law, work, power, efficiency, pressure" },
-      { id: "thermal-physics", name: "Thermal Physics", description: "Kinetic particle model, gas laws, specific heat capacity, latent heat, thermal transfer" },
-      { id: "waves", name: "Waves", description: "Wave properties, reflection, refraction, total internal reflection, lenses, EM spectrum, sound" },
-      { id: "electricity-magnetism", name: "Electricity and Magnetism", description: "Circuits, resistance, potential dividers, electromagnetism, motors, generators, transformers" },
-      { id: "nuclear-physics", name: "Nuclear Physics", description: "Atomic model, alpha/beta/gamma decay, half-life, nuclear fission & fusion, safety" },
-      { id: "space-physics", name: "Space Physics", description: "Earth & Solar System, orbital speed, life cycle of stars, redshift, Hubble's law, CMBR" }
+      {
+        id: "1-making-measurements",
+        name: "1. Making Measurements",
+        description: "SI units, measuring length/volume/time, averaging small measurements/periods, and scalars vs vectors",
+        scope:
+          "Cambridge IGCSE 0625 Topic 1: SI base/derived units and prefixes (nano, micro, milli, centi, kilo, mega, giga); rulers, measuring cylinders, micrometers/calipers awareness, clocks/timers, measuring small distances/thicknesses or oscillation periods by averaging multiple readings; scalars vs vectors and finding resultant of two perpendicular vectors."
+      },
+      {
+        id: "2-describing-motion",
+        name: "2. Describing Motion",
+        description: "Speed, velocity, acceleration, distance-time & speed-time graphs, area/gradient, and free fall (g)",
+        scope:
+          "Cambridge IGCSE 0625 Topic 1.2: average speed = total distance / total time, velocity vs speed, acceleration a = (v - u)/t or delta v / delta t; interpreting distance-time and speed-time graphs (gradient = speed or acceleration, area under speed-time graph = distance); constant acceleration near Earth (g approx 9.8 m/s^2) and terminal velocity qualitatively."
+      },
+      {
+        id: "3-forces-and-motion",
+        name: "3. Forces and Motion",
+        description: "F = ma, weight W = mg, mass vs weight, friction/drag, circular motion qualitatively, and momentum",
+        scope:
+          "Cambridge IGCSE 0625 Topic 1.3-1.4: balanced/unbalanced forces, resultant force, F = ma, mass vs weight (W = mg, gravitational field strength g), friction and air resistance/drag, inward force towards centre in circular motion (qualitative effects of speed/radius), and momentum p = mv, impulse F*delta t = delta(mv), and conservation of momentum in 1D."
+      },
+      {
+        id: "4-turning-effect",
+        name: "4. Turning Effect",
+        description: "Moment of a force (Fd), conditions for equilibrium, principle of moments, and centre of gravity/mass",
+        scope:
+          "Cambridge IGCSE 0625 Topic 1.5.1: moment = force x perpendicular distance from pivot; principle of moments (sum of clockwise moments = sum of anticlockwise moments for a body in equilibrium); centre of gravity/mass, stability, and toppling conditions."
+      },
+      {
+        id: "5-forces-and-matter",
+        name: "5. Forces and Matter",
+        description: "Elastic/plastic deformation, load-extension graphs, Hooke's law F = kx, spring constant, and pressure",
+        scope:
+          "Cambridge IGCSE 0625 Topic 1.5.2 & 1.8: force-extension / load-extension graphs, limit of proportionality, Hooke's law F = kx (k = spring constant); pressure p = F/A and liquid pressure delta p = rho * g * delta h (barometers/manometers)."
+      },
+      {
+        id: "6-energy-stores-and-transfers",
+        name: "6. Energy Stores and Transfers",
+        description: "Energy stores (kinetic, gravitational potential, chemical, elastic, nuclear, thermal), transfers, and Sankey diagrams",
+        scope:
+          "Cambridge IGCSE 0625 Topic 1.7: kinetic energy E_k = 1/2 mv^2, change in gravitational potential energy delta E_p = mg delta h, conservation of energy, energy transfer pathways (mechanical, electrical, by heating, by radiation/waves), and Sankey/efficiency representations."
+      },
+      {
+        id: "7-energy-resources",
+        name: "7. Energy Resources",
+        description: "Fossil fuels, nuclear, solar, wind, hydroelectric, geothermal, tidal, waves; efficiency and environmental impact",
+        scope:
+          "Cambridge IGCSE 0625 Topic 1.7.3: how electrical energy is generated using renewable and non-renewable resources, advantages/disadvantages, reliability, environmental/climate impacts, and nuclear fission/fusion basics."
+      },
+      {
+        id: "8-work-and-power",
+        name: "8. Work and Power",
+        description: "Work done W = Fd = delta E, power P = W/t = delta E/t, and percentage efficiency",
+        scope:
+          "Cambridge IGCSE 0625 Topic 1.7.2 & 1.7.4: mechanical work done W = F*d (force in direction of motion), power P = delta E / t = W / t in watts (W), and efficiency (%) = (useful energy output / total energy input) x 100% or (useful power output / total power input) x 100%."
+      },
+      {
+        id: "9-kinetic-particle-model-of-matter",
+        name: "9. Kinetic Particle Model of Matter",
+        description: "Solids, liquids, gases; particle motion/spacing/forces, Brownian motion, temperature/KE, and gas pressure",
+        scope:
+          "Cambridge IGCSE 0625 Topic 2.1: states of matter in terms of particle arrangement, separation, and motion; Brownian motion evidence; Kelvin and Celsius temperature relation to average kinetic energy of particles; explaining gas pressure and p1*V1 = p2*V2 at constant temperature."
+      },
+      {
+        id: "10-thermal-properties-of-matter",
+        name: "10. Thermal Properties of Matter",
+        description: "Thermal expansion of solids/liquids/gases, specific heat capacity Q = mc*delta T, and latent heat/melting/boiling",
+        scope:
+          "Cambridge IGCSE 0625 Topic 2.2: thermal expansion applications and bimetallic strips/thermometers; specific heat capacity delta E = m*c*delta T; melting, boiling, evaporation vs boiling, cooling curves, and specific latent heat qualitatively/quantitatively as required by 0625."
+      },
+      {
+        id: "11-thermal-energy-transfers",
+        name: "11. Thermal energy transfers",
+        description: "Conduction (metals vs insulators, free electrons/lattice vibrations), convection, thermal radiation, and heat loss",
+        scope:
+          "Cambridge IGCSE 0625 Topic 2.3: conduction in solids/liquids/gases, convection currents due to density changes, infrared/thermal radiation emission/absorption/reflection (surface colour, texture, temperature), and reducing thermal energy transfer in buildings/flasks."
+      },
+      {
+        id: "12-sound",
+        name: "12. Sound",
+        description: "Longitudinal sound waves, compressions/rarefactions, frequency/pitch, amplitude/loudness, speed of sound, and echoes",
+        scope:
+          "Cambridge IGCSE 0625 Topic 3.4: sound as longitudinal mechanical waves needing a medium, compressions and rarefactions, human audible range (approx 20 Hz to 20 000 Hz) and ultrasound, pitch linked to frequency, loudness linked to amplitude, measuring speed of sound, and echoes."
+      },
+      {
+        id: "13-light",
+        name: "13. Light",
+        description: "Reflection law i = r, refraction, Snell's law n = sin i / sin r, refractive index, TIR, critical angle, and thin converging lenses",
+        scope:
+          "Cambridge IGCSE 0625 Topic 3.2: plane mirror image properties and law of reflection; refraction at boundaries, refractive index n = c/v and n = sin i / sin r, total internal reflection and critical angle sin c = 1/n (optical fibres), dispersion, and ray diagrams/image properties for thin converging lenses."
+      },
+      {
+        id: "14-properties-of-waves",
+        name: "14. Properties of Waves",
+        description: "Transverse vs longitudinal waves, wavefronts, wavelength, frequency, speed v = f*lambda, reflection/refraction/diffraction",
+        scope:
+          "Cambridge IGCSE 0625 Topic 3.1: wave motion transferring energy without transferring matter; amplitude, wavelength, frequency f = 1/T, wave speed v = f*lambda; transverse vs longitudinal examples; ripple-tank/wavefront reflection, refraction, and diffraction through gaps/edges."
+      },
+      {
+        id: "15-the-electromagnetic-spectrum",
+        name: "15. The Electromagnetic Spectrum",
+        description: "Seven EM regions in order, speed c = 3.0 x 10^8 m/s in vacuum, uses, and hazards of EM radiation",
+        scope:
+          "Cambridge IGCSE 0625 Topic 3.3: radio, microwave, infrared, visible light, ultraviolet, X-rays, gamma rays (increasing frequency/photon energy, decreasing wavelength); all travel at ~3.0 x 10^8 m/s in a vacuum; key communication, medical, and industrial uses and hazards (ionising vs heating)."
+      },
+      {
+        id: "16-magnetism",
+        name: "16. Magnetism",
+        description: "Magnetic poles, attraction/repulsion, induced magnetism, magnetic field lines, soft iron vs steel, and electromagnets",
+        scope:
+          "Cambridge IGCSE 0625 Topic 4.1: magnetic materials (iron, nickel, cobalt), poles and attraction/repulsion, magnetic field lines (direction N to S, spacing shows strength), magnetisation/demagnetisation, temporary (soft) vs permanent (hard) magnetic materials, and electromagnets."
+      },
+      {
+        id: "17-static-electricity",
+        name: "17. Static Electricity",
+        description: "Charging by friction, positive/negative charges, conductors vs insulators, electric fields, and earthing/hazards",
+        scope:
+          "Cambridge IGCSE 0625 Topic 4.2: transfer of electrons (not protons) produces positive/negative charge; like charges repel, unlike attract; charging by induction/friction, electric field lines around charges/plates, electrostatic hazards (refuelling/lightning), and earthing."
+      },
+      {
+        id: "18-electrical-quantities",
+        name: "18. Electrical Quantities",
+        description: "Current I = Q/t, potential difference/voltage V = W/Q, resistance R = V/I, I-V graphs, and electrical power/energy",
+        scope:
+          "Cambridge IGCSE 0625 Topic 4.2: electric current I = Q/t (conventional current vs electron flow), electromotive force (e.m.f.) and potential difference V = E/Q, resistance R = V/I, factors affecting wire resistance (length, cross-sectional area, material, temperature), I-V characteristics (ohmic resistor, filament lamp, diode), and P = IV, E = IVt."
+      },
+      {
+        id: "19-electrical-circuits",
+        name: "19. Electrical Circuits",
+        description: "Series and parallel circuits, current/voltage rules, equivalent resistance, potential dividers, LDRs/thermistors, and fuses",
+        scope:
+          "Cambridge IGCSE 0625 Topic 4.3: circuit symbols, series vs parallel current and p.d. rules, combined resistance in series (R1 + R2 + ...) and two resistors in parallel (R1*R2/(R1+R2)), potential divider equation V1/V2 = R1/R2, LDR and NTC thermistor sensing circuits, relays/transistors qualitatively, and fuses/circuit breakers/earthing."
+      },
+      {
+        id: "20-electromagnetic-forces",
+        name: "20. Electromagnetic Forces",
+        description: "Magnetic field around a current-carrying wire/solenoid, motor effect, Fleming's left-hand rule, and DC motor",
+        scope:
+          "Cambridge IGCSE 0625 Topic 4.5: magnetic field pattern around a straight conductor and solenoid (right-hand grip rule); force on a current-carrying conductor in a magnetic field (motor effect), Fleming's left-hand rule, force between parallel currents, and operation of a simple d.c. electric motor with split-ring commutator."
+      },
+      {
+        id: "21-electromagnetic-induction",
+        name: "21. Electromagnetic Induction",
+        description: "Induced e.m.f./current, Faraday's law, Lenz's law, a.c. generator, and ideal transformer Vp/Vs = Np/Ns",
+        scope:
+          "Cambridge IGCSE 0625 Topic 4.6: inducing e.m.f. by changing magnetic field / cutting field lines; factors affecting magnitude and direction (Faraday's and Lenz's laws qualitatively); simple a.c. generator with slip rings; and transformers (Vp/Vs = Np/Ns, step-up/step-down, high-voltage transmission to reduce power loss I^2R)."
+      },
+      {
+        id: "22-the-nuclear-atom",
+        name: "22. The Nuclear Atom",
+        description: "Rutherford alpha-scattering experiment, nuclear model, protons/neutrons/electrons, nucleon/proton number, and isotopes",
+        scope:
+          "Cambridge IGCSE 0625 Topic 5.1: Rutherford scattering experiment showing small dense positively charged nucleus and mostly empty space; composition of the atom, proton number Z and nucleon number A, nuclide notation, and isotopes (same proton number, different neutron number)."
+      },
+      {
+        id: "23-radioactivity",
+        name: "23. Radioactivity",
+        description: "Random/spontaneous decay, alpha/beta/gamma properties & equations, background radiation, half-life, and safety",
+        scope:
+          "Cambridge IGCSE 0625 Topic 5.2: spontaneous and random nature of radioactive decay, background radiation, penetration/ionisation/deflection in electric & magnetic fields of alpha, beta-minus, and gamma; simple decay equations; half-life calculations and decay curves; uses (tracers, thickness, radiotherapy, sterilisation) and safety precautions."
+      },
+      {
+        id: "24-earth-and-the-solar-system",
+        name: "24. Earth and the Solar System",
+        description: "Day/night, seasons, phases of the Moon, orbital motion, solar system planets/moons/asteroids/comets, and v = 2*pi*r/T",
+        scope:
+          "Cambridge IGCSE 0625 Topic 6.1: Earth's rotation (day/night), tilted axis and revolution around the Sun (seasons), phases of the Moon, solar system structure (inner rocky planets, outer gas/ice giants, dwarf planets, asteroid belt, comets), gravitational attraction keeping bodies in orbit, and orbital speed v = 2*pi*r / T."
+      },
+      {
+        id: "25-stars-and-the-universe",
+        name: "25. Stars and the Universe",
+        description: "The Sun, light-years, star life cycles, galaxies/Milky Way, cosmic redshift, Big Bang, and Hubble constant H0",
+        scope:
+          "Cambridge IGCSE 0625 Topic 6.2: nuclear fusion of hydrogen into helium in stars, light-year definition, life cycle of low-mass and high-mass stars (nebula, protostar, main sequence, red giant/supergiant, planetary nebula/white dwarf or supernova/neutron star/black hole), Milky Way, redshift of light from distant galaxies supporting the Big Bang, and Hubble's law v = H0*d and age of universe ~ d/v."
+      }
     ]
   },
+
   "0620": {
     code: "0620",
     slug: "chemistry",
     name: "Chemistry",
     tier: "Extended (Papers 2, 4 & 6)",
     topics: [
-      { id: "states-of-matter", name: "States of Matter", description: "Kinetic theory, heating/cooling curves, diffusion, Brownian motion" },
-      { id: "atoms-elements-compounds", name: "Atoms, Elements and Compounds", description: "Atomic structure, isotopes, ionic, covalent & metallic bonding, giant structures" },
-      { id: "stoichiometry", name: "Stoichiometry", description: "Moles, Avogadro constant, empirical/molecular formulas, reacting masses, gas volumes, titration" },
-      { id: "electrochemistry", name: "Electrochemistry", description: "Electrolysis of molten & aqueous solutions, half-equations, electroplating, fuel cells" },
-      { id: "chemical-energetics", name: "Chemical Energetics", description: "Exothermic & endothermic reactions, bond energy calculations, reaction pathway diagrams" },
-      { id: "chemical-reactions", name: "Chemical Reactions", description: "Rates of reaction, collision theory, reversible reactions, equilibrium, redox" },
-      { id: "acids-bases-salts", name: "Acids, Bases and Salts", description: "Proton transfer, strong vs weak acids, oxides, salt preparation, qualitative analysis" },
-      { id: "periodic-table", name: "The Periodic Table", description: "Group I, Group VII, transition elements, noble gases, periodic trends" },
-      { id: "metals", name: "Metals", description: "Reactivity series, extraction of iron & aluminium, corrosion, alloys" },
-      { id: "chemistry-environment", name: "Chemistry of the Environment", description: "Water treatment, air composition, pollutants, greenhouse gases, Haber & Contact processes" },
-      { id: "organic-chemistry", name: "Organic Chemistry", description: "Alkanes, alkenes, alcohols, carboxylic acids, esters, addition & condensation polymers" },
-      { id: "experimental-techniques", name: "Experimental Techniques", description: "Chromatography, distillation, crystallization, titration apparatus, ion & gas tests" }
+      {
+        id: "2-atomic-structure",
+        name: "2. Atomic Structure",
+        description: "Protons, neutrons, electrons, atomic/mass number, isotopes, and electronic configurations (2.8.8...)",
+        scope:
+          "Cambridge IGCSE 0620 Topic 2.1: relative charges and approximate relative masses of protons, neutrons, and electrons; proton (atomic) number and nucleon (mass) number; isotopes and why isotopes of the same element have identical chemical properties; electronic configurations of elements 1-20 and Group numbers/periods."
+      },
+      {
+        id: "3-chemical-bonding",
+        name: "3. Chemical Bonding",
+        description: "Ionic bonding, covalent bonding, metallic bonding, and giant ionic, simple molecular, and giant covalent structures",
+        scope:
+          "Cambridge IGCSE 0620 Topic 2.2-2.7: electron transfer in ionic bonding (lattice structure, high m.p./b.p., conducts when molten/aqueous); electron sharing in single/double/triple covalent bonds and dot-and-cross diagrams; metallic bonding (positive ions in a sea of delocalised electrons, malleability, conductivity); giant covalent structures (diamond, graphite, silicon(IV) oxide)."
+      },
+      {
+        id: "4-chemical-formula-and-equations",
+        name: "4. Chemical Formula and Equations",
+        description: "Valency/ion charges, empirical & molecular formulas, state symbols, and balancing symbol/ionic equations",
+        scope:
+          "Cambridge IGCSE 0620 Topic 3.1: deducing formulas of ionic and covalent compounds from ion charges/valencies, writing and balancing chemical symbol equations with state symbols (s), (l), (g), (aq), and writing net ionic equations."
+      },
+      {
+        id: "5-chemical-calculations",
+        name: "5. Chemical Calculations",
+        description: "Relative atomic/formula mass (Ar, Mr), the mole, Avogadro constant, reacting masses, gas volumes (24 dm^3), and concentration",
+        scope:
+          "Cambridge IGCSE 0620 Topic 3.2-3.3: Ar and Mr, moles n = m/Mr, Avogadro constant (6.02 x 10^23 mol^-1), empirical and molecular formulas, percentage yield and percentage purity, reacting mass/stoichiometry calculations, molar gas volume (24 dm^3 at r.t.p.), and solution concentration (mol/dm^3 and g/dm^3) including titration calculations."
+      },
+      {
+        id: "6-electrochemistry",
+        name: "6. Electrochemistry",
+        description: "Electrolysis of molten & aqueous electrolytes, anode/cathode products, half-equations, electroplating, and hydrogen fuel cells",
+        scope:
+          "Cambridge IGCSE 0620 Topic 4: inert (graphite/platinum) vs reactive (copper) electrodes, cation reduction at cathode and anion oxidation at anode, predicting products for molten salts and dilute/concentrated aqueous solutions (e.g., brine, dilute sulfuric acid, aqueous copper(II) sulfate), ionic half-equations, electroplating, and hydrogen-oxygen fuel cells."
+      },
+      {
+        id: "7-chemical-energetics",
+        name: "7. Chemical Energetics",
+        description: "Exothermic and endothermic reactions, temperature changes, reaction pathway diagrams, activation energy, and bond energies",
+        scope:
+          "Cambridge IGCSE 0620 Topic 5: exothermic (temperature rises, delta H negative) vs endothermic (temperature falls, delta H positive) reactions, reaction pathway/energy level diagrams showing activation energy (E_a) and enthalpy change, and calculating delta H from bond energies (energy absorbed breaking bonds - energy released forming bonds)."
+      },
+      {
+        id: "8-rates-of-reaction",
+        name: "8. Rates of Reaction",
+        description: "Measuring reaction rate, effects of concentration, pressure, surface area, temperature, and catalysts; collision theory",
+        scope:
+          "Cambridge IGCSE 0620 Topic 6.1: rates from gas volume, mass loss, or precipitation/colour change graphs; effects of concentration, gas pressure, particle size/surface area, temperature, and catalysts (lowering activation energy without being used up), explained using colliding particles and minimum energy (E_a)."
+      },
+      {
+        id: "9-reversible-reactions-and-equilibrium",
+        name: "9. Reversible Reactions and Equilibrium",
+        description: "Reversible reactions, dynamic equilibrium, effects of temperature, pressure, and concentration, and Haber/Contact conditions",
+        scope:
+          "Cambridge IGCSE 0620 Topic 6.2: reversible reactions and dynamic equilibrium (forward rate = reverse rate in a closed system); qualitative shift in equilibrium position with temperature, pressure (gases), and concentration; Haber process (ammonia) and Contact process (sulfuric acid) conditions."
+      },
+      {
+        id: "10-redox-reactions",
+        name: "10. Redox Reactions",
+        description: "Oxidation and reduction in terms of oxygen, electrons, and oxidation numbers; oxidising and reducing agents",
+        scope:
+          "Cambridge IGCSE 0620 Topic 6.3: oxidation (loss of electrons / gain of oxygen / increase in oxidation number) and reduction (gain of electrons / loss of oxygen / decrease in oxidation number); identifying oxidising and reducing agents; acidified potassium manganate(VII) and aqueous potassium iodide tests."
+      },
+      {
+        id: "11-acids-and-bases",
+        name: "11. Acids and Bases",
+        description: "Proton donors/acceptors, strong vs weak acids, pH and indicators, oxides (acidic, basic, amphoteric, neutral), and reactions",
+        scope:
+          "Cambridge IGCSE 0620 Topic 7.1: acids as proton (H+) donors and bases as proton acceptors; strong (completely dissociated) vs weak (partially dissociated) acids; pH scale, universal indicator, methyl orange, thymolphthalein; reactions of acids with metals, bases/alkalis, and carbonates; acidic, basic, amphoteric, and neutral oxides."
+      },
+      {
+        id: "12-preparation-of-salts",
+        name: "12. Preparation of Salts",
+        description: "Solubility rules and choosing methods to prepare soluble or insoluble salts (titration, excess solid, precipitation)",
+        scope:
+          "Cambridge IGCSE 0620 Topic 7.2: solubility rules (all sodium/potassium/ammonium and nitrates soluble; chlorides except Ag/Pb; sulfates except Ba/Ca/Pb; carbonates mostly insoluble except Group I and ammonium); preparing soluble salts by acid + excess metal/base/carbonate or acid-alkali titration, and insoluble salts by precipitation."
+      },
+      {
+        id: "13-periodic-table",
+        name: "13. Periodic Table",
+        description: "Periods and groups, metallic to non-metallic trend across a period, Group I, Group VII (halogens), Group VIII/0, and transition elements",
+        scope:
+          "Cambridge IGCSE 0620 Topic 8: predicting properties from position in the Periodic Table; trend from metallic to non-metallic across a period; Group I alkali metals, Group VII halogens (colour/state/reactivity trends and halogen displacement reactions), Group VIII/0 noble gases, and transition elements (high density/m.p., variable oxidation states, coloured compounds, catalysts)."
+      },
+      {
+        id: "14-metallic-elements-and-alloys",
+        name: "14. Metallic Elements and Alloys",
+        description: "Physical properties of metals, uses of specific metals, and structure & properties of alloys",
+        scope:
+          "Cambridge IGCSE 0620 Topic 9.1 & 9.3: general physical properties of metals; alloys as mixtures of a metal with other elements (e.g., brass, steel) where differently sized atoms disrupt regular layers so layers slide less easily, making alloys harder/stronger than pure metals."
+      },
+      {
+        id: "15-reactivity-of-metals",
+        name: "15. Reactivity of Metals",
+        description: "Reactivity series (K, Na, Ca, Mg, Al, [C], Zn, Fe, [H], Cu, Ag, Au), reactions with water/steam/acids, and displacement",
+        scope:
+          "Cambridge IGCSE 0620 Topic 9.2 & 9.4: order of reactivity from reactions with cold water, steam, and dilute acids; metal displacement reactions with aqueous cations or metal oxides; thermal stability of metal nitrates, carbonates, and hydroxides; and sacrificial protection / galvanising."
+      },
+      {
+        id: "16-extraction-and-corrosion-of-metals",
+        name: "16. Extraction and Corrosion of Metals",
+        description: "Extracting iron in a blast furnace, extracting aluminium from bauxite by electrolysis, and preventing rusting/corrosion",
+        scope:
+          "Cambridge IGCSE 0620 Topic 9.4 & 9.5: extraction of iron from hematite in the blast furnace (coke/CO reducing agent, limestone removing silica slag); extraction of aluminium from purified bauxite/alumina dissolved in molten cryolite by electrolysis; conditions required for rusting of iron (oxygen and water) and barrier/sacrificial prevention methods."
+      },
+      {
+        id: "17-chemistry-of-our-environment",
+        name: "17. Chemistry of Our Environment",
+        description: "Water treatment, fertilisers (NPK), air composition, air pollutants, greenhouse gases/climate change, and photosynthesis",
+        scope:
+          "Cambridge IGCSE 0620 Topic 10: water treatment (filtration and chlorination); NPK fertilisers (ammonium salts/nitrates); clean air composition (~78% N2, ~21% O2, noble gases, CO2); pollutants (CO, SO2, nitrogen oxides, particulates) and their effects/control (catalytic converters, flue gas desulfurisation); greenhouse gases (CO2, CH4) and photosynthesis/respiration."
+      },
+      {
+        id: "18-introduction-to-organic-chemistry",
+        name: "18. Introduction to Organic Chemistry",
+        description: "Homologous series, functional groups, naming (meth-, eth-, prop-, but-), structural formulas, and structural isomerism",
+        scope:
+          "Cambridge IGCSE 0620 Topic 11.1-11.2: homologous series (same functional group, same general formula, trend in physical properties, similar chemical properties); naming and drawing displayed/structural/condensed formulas for unbranched alkanes, alkenes, alcohols, and carboxylic acids (up to C4); and structural isomers (same molecular formula, different structural formula)."
+      },
+      {
+        id: "19-reactions-of-organic-compounds",
+        name: "19. Reactions of Organic Compounds",
+        description: "Combustion and substitution of alkanes; addition reactions of alkenes (bromine, hydrogen, steam); ethanol production & oxidation; carboxylic acids & esters",
+        scope:
+          "Cambridge IGCSE 0620 Topic 11.3-11.7: alkanes (combustion, free-radical substitution with chlorine/bromine in UV light); alkenes (addition with bromine—decolourising orange bromine water—hydrogen, and steam); alcohols (combustion, fermentation/hydration of ethene, oxidation to carboxylic acids); carboxylic acids (weak acids, reactions with metals/bases/carbonates); and esterification (alcohol + carboxylic acid -> ester + water)."
+      },
+      {
+        id: "20-petrochemicals-and-polymers",
+        name: "20. Petrochemicals and Polymers",
+        description: "Fractional distillation of petroleum, catalytic cracking, addition polymers, and condensation polymers (nylon, PET/polyesters)",
+        scope:
+          "Cambridge IGCSE 0620 Topic 11.2 & 11.8: fractional distillation of petroleum based on boiling points and fraction uses; cracking of long-chain alkanes into shorter alkanes and alkenes; addition polymerisation of alkenes (repeat units, PVC/poly(ethene)); condensation polymerisation (polyamides like nylon, polyesters like PET) and natural macromolecules (proteins, starch)."
+      },
+      {
+        id: "21-experimental-design-and-separation-techniques",
+        name: "21. Experimental Design and Separation Techniques",
+        description: "Apparatus/measurements, solvents/solutions, filtration, crystallisation, simple/fractional distillation, and paper chromatography",
+        scope:
+          "Cambridge IGCSE 0620 Topic 1.1 & 12.1-12.3: selecting apparatus for mass, volume, time, temperature; solvent, solute, solution, saturated solution, residue, filtrate; filtration, crystallisation/evaporation, simple and fractional distillation, and paper chromatography with locating agents and Rf = distance moved by substance / distance moved by solvent front."
+      },
+      {
+        id: "22-chemical-analysis",
+        name: "22. Chemical Analysis",
+        description: "Flame tests, tests for cations, anions, and gases, and identifying substances/purity from melting & boiling points",
+        scope:
+          "Cambridge IGCSE 0620 Topic 12.4-12.5: testing purity using sharp melting/boiling points; IGCSE qualitative tests for gases (H2, O2, CO2, Cl2, NH3, SO2), aqueous cations (NH4+, Cu2+, Fe2+, Fe3+, Zn2+, Al3+, Ca2+, Cr3+ with NaOH and NH3), and anions (CO3^2-, Cl-, Br-, I-, NO3-, SO4^2-)."
+      }
     ]
   },
+
   "0606": {
     code: "0606",
     slug: "additional-mathematics",
@@ -58,77 +524,99 @@ export const SYLLABI = {
     tier: "IGCSE Syllabus (0606)",
     topics: [
       {
-        id: "functions",
-        name: "Functions",
-        description: "Function notation, domain, range, one-one/many-one functions, inverse functions, and composite functions",
+        id: "2-simultaneous-equations-and-quadratics",
+        name: "2. Simultaneous Equations and Quadratics",
+        description: "Linear & non-linear simultaneous equations, completing the square, quadratic graphs, and discriminant b^2 - 4ac",
+        scope:
+          "Cambridge IGCSE 0606: solving simultaneous equations (including one linear and one quadratic/curve equation by substitution); maximum/minimum values by completing the square a(x + p)^2 + q; quadratic inequalities; and discriminant conditions (b^2 - 4ac > 0, = 0, < 0 for real/distinct/equal/no roots and line-curve intersections/tangency)."
       },
       {
-        id: "quadratic-functions",
-        name: "Quadratic Functions",
-        description: "Completing the square, vertex/turning points, roots, discriminant conditions, and quadratic inequalities",
+        id: "5-logarithmic-and-exponential-functions",
+        name: "5. Logarithms and Exponential Functions",
+        description: "Laws of logarithms, change of base, exponential and logarithmic equations, and graphs of e^x and ln x",
+        scope:
+          "Cambridge IGCSE 0606: laws of logarithms (product, quotient, power), change of base formula log_a(b) = log_c(b) / log_c(a), solving exponential and logarithmic equations (checking for extraneous solutions), and sketching/interpreting graphs of exponential functions and natural logarithm ln x."
       },
       {
-        id: "factors-of-polynomials",
-        name: "Factors of Polynomials",
-        description: "Remainder theorem, factor theorem, polynomial division, and solving cubic equations",
+        id: "6-straight-line-graphs",
+        name: "6. Straight Line Graphs",
+        description: "Gradient, parallel/perpendicular lines, distance, midpoint, perpendicular bisector, and reducing to linear form Y = mX + c",
+        scope:
+          "Cambridge IGCSE 0606: coordinate geometry of straight lines, perpendicular gradient m1 * m2 = -1, perpendicular bisectors, intersections, and transforming non-linear relations (such as y = k*x^n or y = a*b^x) into linear form Y = mX + c to find unknowns from a straight-line graph."
       },
       {
-        id: "equations-inequalities-graphs",
-        name: "Equations, Inequalities and Graphs",
-        description: "Modulus equations/inequalities, sketching/interpreting graphs, and substitution into quadratics",
+        id: "7-coordinate-geometry-of-the-circle",
+        name: "7. Coordinate Geometry of the Circle",
+        description: "Circle equation (x - a)^2 + (y - b)^2 = r^2 and expanded form, centre/radius, tangents, normals, and intersections",
+        scope:
+          "Cambridge IGCSE 0606: equation of a circle in completed-square form (x - a)^2 + (y - b)^2 = r^2 and expanded form x^2 + y^2 + 2gx + 2fy + c = 0; finding centre and radius; tangent/normal equations using radius perpendicular to tangent; and line-circle or circle-circle intersections."
       },
       {
-        id: "simultaneous-equations",
-        name: "Simultaneous Equations",
-        description: "Solving linear and non-linear simultaneous equations in two unknowns algebraically and graphically",
+        id: "8-circular-measure",
+        name: "8. Circular Measure",
+        description: "Radian measure, converting degrees and radians, arc length s = r*theta, sector area A = 1/2 r^2 theta, and segments",
+        scope:
+          "Cambridge IGCSE 0606: converting between radians and degrees (exact multiples of pi and decimal approximations); arc length s = r*theta and sector area A = 1/2 r^2 theta (with theta in radians); and area/perimeter of circular segments using sector area minus triangle area 1/2 r^2 sin(theta)."
       },
       {
-        id: "logarithmic-exponential-functions",
-        name: "Logarithmic and Exponential Functions",
-        description: "Laws of logarithms, change of base, exponential and logarithmic equations, and graphs of $e^x$ and $\\ln x$",
+        id: "9-trigonometry",
+        name: "9. Trigonometry",
+        description: "Exact values, sin/cos/tan/cosec/sec/cot, identities sin^2 x + cos^2 x = 1 and tan x = sin x / cos x, graphs, and trig equations",
+        scope:
+          "Cambridge IGCSE 0606: general angles in radians or degrees, exact trigonometric ratios for special angles, cosec/sec/cot, fundamental identities (sin^2 theta + cos^2 theta = 1 and tan theta = sin theta / cos theta), amplitude/period/transformations of trig graphs, and solving trigonometric equations on a given interval (including multiple angles and quadratics in trig functions). Keep strictly IGCSE 0606 (do not require A-Level compound/double-angle formulas unless explicitly stated in prompt)."
       },
       {
-        id: "straight-line-graphs",
-        name: "Straight-Line Graphs",
-        description: "Parallel and perpendicular lines, midpoints, perpendicular bisectors, and reducing non-linear equations to linear form",
+        id: "10-permutations-and-combinations",
+        name: "10. Permutations and Combinations",
+        description: "Factorial notation n!, permutations nPr (ordered arrangements), combinations nCr (selections), and constraints",
+        scope:
+          "Cambridge IGCSE 0606: factorial notation n! (with 0! = 1), permutations nPr = n!/(n - r)! for ordered arrangements, combinations nCr = n!/(r!(n - r)!) for unordered selections, and solving counting problems with restrictions (items kept together, kept apart, or chosen from subsets)."
       },
       {
-        id: "coordinate-geometry-circle",
-        name: "Coordinate Geometry of the Circle",
-        description: "Circle equations, centre and radius, tangents, normals, and intersections of lines or circles",
+        id: "11-series",
+        name: "11. Series",
+        description: "Binomial theorem expansion (a + b)^n and general term, arithmetic & geometric progressions, and sum to infinity",
+        scope:
+          "Cambridge IGCSE 0606: binomial expansion of (1 + x)^n or (a + bx)^n for positive integer n using nCr and finding specific terms/coefficients; arithmetic progressions (u_n = a + (n - 1)d, S_n) and geometric progressions (u_n = ar^(n - 1), S_n, and sum to infinity S_inf = a/(1 - r) for |r| < 1)."
       },
       {
-        id: "circular-measure",
-        name: "Circular Measure",
-        description: "Radian measure, arc length $s = r\\theta$, sector area $\\frac{1}{2}r^2\\theta$, and segment problems",
+        id: "12-calculus-differentiation-1",
+        name: "12. Calculus: Differentiation 1",
+        description: "Derivative notation dy/dx and f'(x), power rule d/dx(x^n) = nx^(n-1), chain rule, and tangents/normals",
+        scope:
+          "Cambridge IGCSE 0606 Differentiation 1: concept of derivative as gradient function/rate of change, differentiating powers of x, functions of a function using the chain rule dy/dx = (dy/du)(du/dx), and finding equations of tangents and normals to curves."
       },
       {
-        id: "trigonometry",
-        name: "Trigonometry",
-        description: "Exact values, six trigonometric functions, identities, trigonometric graphs, and solving trigonometric equations",
+        id: "13-vectors",
+        name: "13. Vectors",
+        description: "2D vector notation, column vectors / i, j unit vectors, magnitude, addition/subtraction, position vectors, and collinearity/geometry",
+        scope:
+          "Cambridge IGCSE 0606 2D vectors: representation using column vectors or unit vectors i and j, magnitude |v|, scalar multiplication, parallel vectors, position vectors, ratios dividing line segments, and geometric vector problems/proofs. Stay in 2D vectors (do not use 3D vectors or dot/cross products)."
       },
       {
-        id: "permutations-combinations",
-        name: "Permutations and Combinations",
-        description: "Factorial notation, arrangements ($^nP_r$), selections ($^nC_r$), and combined counting problems",
+        id: "14-calculus-differentiation-2",
+        name: "14. Calculus: Differentiation 2",
+        description: "Product rule, quotient rule, derivatives of sin/cos/tan/e^x/ln x, stationary points (first/second derivative test), and small changes",
+        scope:
+          "Cambridge IGCSE 0606 Differentiation 2: product rule and quotient rule; differentiating sin(ax + b), cos(ax + b), tan(ax + b), e^(ax + b), and ln(f(x)); second derivatives d^2y/dx^2, stationary points (max/min/point of inflexion), connected rates of change, and small increments/approximations delta y approx (dy/dx)*delta x."
       },
       {
-        id: "series",
-        name: "Series",
-        description: "Binomial theorem expansion, general term, arithmetic and geometric progressions, and sum to infinity",
+        id: "15-calculus-integration",
+        name: "15. Calculus: Integration",
+        description: "Reverse differentiation, indefinite/definite integrals, integrating x^n / (ax+b)^n / e^(ax+b) / sin / cos / 1/x, and area under a curve",
+        scope:
+          "Cambridge IGCSE 0606 Integration: integration as reverse of differentiation, arbitrary constant c, definite integrals, integrating (ax + b)^n (n != -1), e^(ax + b), sin(ax + b), cos(ax + b), and 1/x (or f'(x)/f(x) recognition), finding equations of curves from dy/dx, and calculating area between a curve and the x-axis or between two curves."
       },
       {
-        id: "vectors-two-dimensions",
-        name: "Vectors in Two Dimensions",
-        description: "Vector notation, magnitude, unit vectors, position vectors, scalar multiplication, and geometric proofs",
-      },
-      {
-        id: "calculus",
-        name: "Calculus",
-        description: "Differentiation rules (chain, product, quotient), tangents/normals, stationary points, rates of change, integration, area, and kinematics",
-      },
-    ],
+        id: "16-kinematics",
+        name: "16. Kinematics",
+        description: "1D rectilinear motion using calculus: displacement s, velocity v = ds/dt, and acceleration a = dv/dt = d^2s/dt^2",
+        scope:
+          "Cambridge IGCSE 0606 Kinematics: straight-line motion with variable acceleration using calculus—relating displacement s, velocity v = ds/dt, and acceleration a = dv/dt = d^2s/dt^2 via differentiation and integration, including finding instantaneous velocity/acceleration, distance travelled, and when a particle is instantaneously at rest or reverses direction."
+      }
+    ]
   },
+
   "0610": {
     code: "0610",
     slug: "biology",
@@ -137,111 +625,76 @@ export const SYLLABI = {
     tier: "Extended Tier (0610)",
     topics: [
       {
-        id: "characteristics-classification",
-        name: "Characteristics and Classification of Living Organisms",
-        description: "Characteristics of living organisms, species and binomial system, dichotomous keys, and classification features",
+        id: "2-cells",
+        name: "2. Cells",
+        description: "Plant, animal, and bacterial cell structures, specialised cells, levels of organisation, and magnification calculations",
+        scope:
+          "Cambridge IGCSE 0610 Topic 2 (Organisation of the organism): structures and functions of animal cells (nucleus, cytoplasm, cell membrane, mitochondria, ribosomes) and plant cells (plus cell wall, chloroplasts, large permanent vacuole), bacterial cells (cell wall, cytoplasm, cell membrane, circular DNA, plasmids), specialised cells (ciliated, root hair, palisade mesophyll, neurone, red blood cell, sperm/egg), levels of organisation (cell -> tissue -> organ -> organ system -> organism), and magnification m = I / A with unit conversions (mm, um, nm)."
       },
       {
-        id: "organisation-of-organism",
-        name: "Organisation of the Organism",
-        description: "Animal, plant, and bacterial cell structures, specialised cells, levels of organisation, and magnification calculations",
+        id: "12-coordination-and-response",
+        name: "12. Coordination and Response",
+        description: "Nervous system, reflex arc, synapses, the eye, hormones (adrenaline, insulin, glucagon), homeostasis, and gravitropism/phototropism",
+        scope:
+          "Cambridge IGCSE 0610 Topic 14 (Coordination and response): central and peripheral nervous systems, sensory/relay/motor neurones, reflex arc, synapses and neurotransmitters, structure and focusing/pupillary reflexes of the human eye, hormones vs nerves, adrenaline, insulin and glucagon in blood glucose control, homeostasis (negative feedback), and tropisms/auxin in shoots and roots."
       },
       {
-        id: "movement-into-out-of-cells",
-        name: "Movement into and out of Cells",
-        description: "Diffusion, osmosis, water potential, turgor/plasmolysis, and active transport",
+        id: "13-excretion-in-humans-and-homeostasis",
+        name: "13. Excretion in Humans and Homeostasis",
+        description: "Excretion definition, liver urea formation/deamination, kidney/nephron structure & function, ultrafiltration, reabsorption, and ADH/osmoregulation",
+        scope:
+          "Cambridge IGCSE 0610 Topic 13 (Excretion in humans) & homeostatic osmoregulation: excretion as removal of metabolic waste and substances in excess; role of liver in deamination of excess amino acids to form urea; kidney structure (cortex, medulla, ureter) and nephron function (glomerulus/Bowman's capsule filtration, selective reabsorption of glucose/ions/water in tubule) and ADH control of water reabsorption."
       },
       {
-        id: "biological-molecules",
-        name: "Biological Molecules",
-        description: "Carbohydrates, fats/lipids, proteins, food tests, roles of water, and DNA structure",
+        id: "14-reproduction-in-plants",
+        name: "14. Reproduction in Plants",
+        description: "Asexual vs sexual reproduction, insect-pollinated vs wind-pollinated flowers, pollination, fertilisation, and seed germination",
+        scope:
+          "Cambridge IGCSE 0610 Topic 16.1-16.2 (Plant reproduction): asexual vs sexual reproduction and advantages/disadvantages; structure of insect-pollinated and wind-pollinated flowers; self-pollination vs cross-pollination; pollen tube growth and fertilisation; seed/fruit formation and conditions required for germination."
       },
       {
-        id: "enzymes",
-        name: "Enzymes",
-        description: "Enzyme action and specificity, temperature and pH effects, denaturation, and enzyme investigations",
+        id: "15-reproduction-in-humans",
+        name: "15. Reproduction in Humans",
+        description: "Male and female reproductive systems, fertilisation, implantation, placenta/umbilical cord, pregnancy, menstrual cycle hormones, and STIs",
+        scope:
+          "Cambridge IGCSE 0610 Topic 16.3-16.5 (Human reproduction): male (testes, scrotum, sperm duct, prostate gland, urethra, penis) and female (ovaries, oviducts, uterus, cervix, vagina) organs; gamete differences, fertilisation, early embryo/implantation, placenta and umbilical cord exchange/protection, breast-feeding/antagonistic muscles/birth overview, menstrual cycle (FSH, LH, oestrogen, progesterone), and HIV/STIs."
       },
       {
-        id: "plant-nutrition",
-        name: "Plant Nutrition",
-        description: "Photosynthesis equations, limiting factors, leaf structure and adaptations, and mineral ion requirements",
+        id: "16-chromosomes-genes-and-proteins-inheritance",
+        name: "16. Chromosomes, Genes and Proteins (Inheritance)",
+        description: "DNA/chromosomes/genes/alleles, protein synthesis, mitosis vs meiosis, monohybrid inheritance, codominance, and sex linkage",
+        scope:
+          "Cambridge IGCSE 0610 Topic 17 (Inheritance): chromosomes, genes, alleles, DNA base sequence determining protein sequence; mitosis (genetically identical diploid cells for growth/repair/asexual reproduction) vs meiosis (haploid gametes, genetic variation); dominant/recessive, genotype/phenotype, homozygous/heterozygous, test crosses, monohybrid Punnett squares, codominance, and sex-linked inheritance."
       },
       {
-        id: "human-nutrition",
-        name: "Human Nutrition",
-        description: "Balanced diet, alimentary canal, mechanical and chemical digestion, bile, and absorption in villi",
+        id: "17-variation-and-selection",
+        name: "17. Variation and Selection",
+        description: "Continuous vs discontinuous variation, mutation, adaptive features (hydrophytes/xerophytes), natural selection, and selective breeding",
+        scope:
+          "Cambridge IGCSE 0610 Topic 18: phenotypic and genotypic variation, continuous vs discontinuous variation, mutation as source of new alleles, adaptive features and adaptations of xerophytes/hydrophytes, natural selection/evolution (including antibiotic resistance in bacteria), and selective breeding vs natural selection."
       },
       {
-        id: "transport-in-plants",
-        name: "Transport in Plants",
-        description: "Xylem and phloem, water uptake, transpiration and its rate factors, and translocation",
+        id: "18-organisms-and-their-environment",
+        name: "18. Organisms and Their Environment",
+        description: "Energy flow from Sun, food chains/webs, trophic levels & pyramids, carbon & nitrogen cycles, and population growth curves",
+        scope:
+          "Cambridge IGCSE 0610 Topic 19: producers, consumers, decomposers, food chains and webs, energy transfer inefficiency between trophic levels, pyramids of numbers/biomass/energy, carbon cycle and nitrogen cycle (nitrogen fixation, nitrification, denitrification, decomposition), and logistic/sigmoid population growth factors."
       },
       {
-        id: "transport-in-animals",
-        name: "Transport in Animals",
-        description: "Double circulation, heart structure and coronary heart disease, blood vessels, and blood components",
+        id: "19-human-influences-on-ecosystems",
+        name: "19. Human Influences on Ecosystems",
+        description: "Intensive farming/monoculture, deforestation, habitat destruction, pollution/eutrophication, and conservation of species/habitats",
+        scope:
+          "Cambridge IGCSE 0610 Topic 20: food production and intensive livestock/crop farming, habitat destruction and biodiversity loss, pollution (plastics, non-biodegradable waste, sewage/fertiliser eutrophication, acid rain, greenhouse gases/enhanced greenhouse effect), and conservation of endangered species, habitats, and sustainable resources."
       },
       {
-        id: "diseases-and-immunity",
-        name: "Diseases and Immunity",
-        description: "Pathogens and transmission, body defences, active and passive immunity, vaccination, and antibodies",
-      },
-      {
-        id: "gas-exchange-in-humans",
-        name: "Gas Exchange in Humans",
-        description: "Gas-exchange surface features, breathing mechanics, effects of exercise, and smoking effects",
-      },
-      {
-        id: "respiration",
-        name: "Respiration",
-        description: "Aerobic and anaerobic respiration in humans and yeast, equations, and oxygen debt",
-      },
-      {
-        id: "excretion-in-humans",
-        name: "Excretion in Humans",
-        description: "Kidney and nephron function, filtration and reabsorption, urea removal, and dialysis",
-      },
-      {
-        id: "coordination-and-response",
-        name: "Coordination and Response",
-        description: "Nervous system and reflex arc, the eye, hormones, homeostasis, and tropisms/auxins",
-      },
-      {
-        id: "drugs",
-        name: "Drugs",
-        description: "Medicinal drugs, antibiotics and antibiotic resistance, and misused drugs",
-      },
-      {
-        id: "reproduction",
-        name: "Reproduction",
-        description: "Asexual and sexual reproduction, plant reproduction, human reproduction, menstrual cycle hormones, and STIs",
-      },
-      {
-        id: "inheritance",
-        name: "Inheritance",
-        description: "Chromosomes, genes, DNA and protein synthesis, mitosis and meiosis, and monohybrid inheritance",
-      },
-      {
-        id: "variation-and-selection",
-        name: "Variation and Selection",
-        description: "Continuous and discontinuous variation, adaptive features, natural selection, and selective breeding",
-      },
-      {
-        id: "organisms-and-their-environment",
-        name: "Organisms and Their Environment",
-        description: "Energy flow, food chains and webs, nutrient/carbon/nitrogen cycles, and population growth",
-      },
-      {
-        id: "human-influences-on-ecosystems",
-        name: "Human Influences on Ecosystems",
-        description: "Food supply, habitat destruction, pollution and eutrophication, and conservation",
-      },
-      {
-        id: "biotechnology-and-genetic-modification",
-        name: "Biotechnology and Genetic Modification",
-        description: "Use of microorganisms and fermenters, enzymes/insulin production, and genetic modification",
-      },
-    ],
+        id: "20-biotechnology-and-genetic-modification",
+        name: "20. Biotechnology and Genetic Modification",
+        description: "Microorganisms in biotechnology, fermenters, pectinase/enzymes, biofuel/penicillin, and genetic modification (e.g., insulin)",
+        scope:
+          "Cambridge IGCSE 0610 Topic 21: why bacteria/yeast are useful (rapid reproduction, ability to make complex molecules, ethical considerations), industrial fermenter conditions (temperature, pH, oxygen, nutrients, agitation/sterility), pectinase in fruit juice, biological washing powders, lactase, penicillin production, and genetic modification (inserting a gene into another organism, e.g., human insulin gene in bacteria or crop traits)."
+      }
+    ]
   }
 };
 

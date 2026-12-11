@@ -17,6 +17,32 @@ const groqClient = process.env.GROQ_API_KEY
     })
   : null;
 
+const thirdApiKey = (
+  process.env.THIRD_AI_API_KEY ||
+  process.env.ILMU_API_KEY ||
+  ""
+).trim();
+
+const thirdBaseUrl = (
+  process.env.THIRD_AI_BASE_URL ||
+  process.env.ILMU_BASE_URL ||
+  "https://api.ilmu.ai/v1"
+).trim();
+
+const thirdModel = (
+  process.env.THIRD_AI_MODEL ||
+  process.env.ILMU_MODEL ||
+  ""
+).trim();
+
+const thirdClient =
+  thirdApiKey && thirdBaseUrl
+    ? new OpenAI({
+        apiKey: thirdApiKey,
+        baseURL: thirdBaseUrl,
+      })
+    : null;
+
 function extractJSON(text) {
   const cleaned = text
     .replace(/^```json\s*/i, "")
@@ -36,11 +62,6 @@ function extractJSON(text) {
   }
 }
 
-/**
- * Converts \[ \] and \( \) LaTeX delimiters into $$ $$ and $ $,
- * since models inconsistently mix delimiter styles even when told not to.
- * This runs on every AI-generated field before it's saved or returned.
- */
 function normalizeLatexDelimiters(str) {
   if (typeof str !== "string") return str;
   return str
@@ -65,7 +86,6 @@ function sanitizeFields(obj) {
     }));
   }
 
-  // Fields used by /api/check-answer and /api/check-working
   if (clone.feedback) clone.feedback = normalizeLatexDelimiters(clone.feedback);
   if (clone.examiner_summary) {
     clone.examiner_summary = normalizeLatexDelimiters(clone.examiner_summary);
@@ -107,69 +127,144 @@ async function withTimeout(runFn, timeoutMs = 20000, label = "AI request") {
   }
 }
 
+async function callGeminiModel({ model, systemPrompt, userPrompt, temperature }) {
+  const response = await withTimeout(
+    (signal) =>
+      geminiClient.models.generateContent({
+        model,
+        contents: userPrompt,
+        config: {
+          systemInstruction: systemPrompt,
+          temperature,
+          responseMimeType: "application/json",
+          abortSignal: signal,
+        },
+      }),
+    20000,
+    `Gemini (${model})`
+  );
+  return sanitizeFields(extractJSON(response.text || ""));
+}
+
+async function callOpenAICompatible({
+  client,
+  model,
+  label,
+  systemPrompt,
+  userPrompt,
+  temperature,
+}) {
+  const completion = await withTimeout(
+    (signal) =>
+      client.chat.completions.create(
+        {
+          model,
+          temperature,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        },
+        { signal }
+      ),
+    20000,
+    label
+  );
+  const raw = completion.choices[0]?.message?.content || "";
+  return sanitizeFields(extractJSON(raw));
+}
+
 /**
- * Calls Gemini API first, falling back to Groq if Gemini fails, times out, or is unconfigured.
+ * Fallback chain:
+ * 1. Gemini primary model (GEMINI_MODEL)
+ * 2. Gemini 3.5 Flash-Lite (gemini-3.5-flash-lite)
+ * 3. Groq (GROQ_MODEL)
+ * 4. 3rd OpenAI-compatible provider (THIRD_AI_* or ILMU_*)
  */
 export async function generateStructuredJSON({
   systemPrompt,
   userPrompt,
   temperature = 0.7,
+  allowFallback = true,
 }) {
   let lastError = null;
+  const primaryGeminiModel = (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim();
+  const liteGeminiModel = (
+    process.env.GEMINI_LITE_MODEL || "gemini-3.5-flash-lite"
+  ).trim();
 
-  // 1. Try Gemini API first
+  // 1. Primary Gemini model
   if (geminiClient) {
     try {
-      const response = await withTimeout(
-        (signal) =>
-          geminiClient.models.generateContent({
-            model: (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim(),
-            contents: userPrompt,
-            config: {
-              systemInstruction: systemPrompt,
-              temperature,
-              responseMimeType: "application/json",
-              abortSignal: signal,
-            },
-          }),
-        20000,
-        "Gemini API"
-      );
-      const parsed = sanitizeFields(extractJSON(response.text || ""));
-      return { data: parsed, provider: "gemini" };
+      const data = await callGeminiModel({
+        model: primaryGeminiModel,
+        systemPrompt,
+        userPrompt,
+        temperature,
+      });
+      return { data, provider: `gemini:${primaryGeminiModel}` };
     } catch (err) {
-      console.warn("Gemini API failed, falling back to Groq:", err.message);
+      console.warn(`Gemini (${primaryGeminiModel}) failed:`, err.message);
+      lastError = err;
+    }
+
+    // 2. Gemini 3.5 Flash-Lite
+    if (allowFallback && liteGeminiModel && liteGeminiModel !== primaryGeminiModel) {
+      try {
+        const data = await callGeminiModel({
+          model: liteGeminiModel,
+          systemPrompt,
+          userPrompt,
+          temperature,
+        });
+        return { data, provider: `gemini:${liteGeminiModel}` };
+      } catch (err) {
+        console.warn(`Gemini (${liteGeminiModel}) failed:`, err.message);
+        lastError = err;
+      }
+    }
+  }
+
+  if (!allowFallback) {
+    throw lastError || new Error("Primary AI call failed");
+  }
+
+  // 3. Groq fallback
+  if (groqClient) {
+    try {
+      const groqModel = (
+        process.env.GROQ_MODEL || "openai/gpt-oss-120b"
+      ).trim();
+      const data = await callOpenAICompatible({
+        client: groqClient,
+        model: groqModel,
+        label: `Groq (${groqModel})`,
+        systemPrompt,
+        userPrompt,
+        temperature,
+      });
+      return { data, provider: "groq" };
+    } catch (err) {
+      console.warn("Groq API fallback failed:", err.message);
       lastError = err;
     }
   }
 
-  // 2. Fallback to Groq API
-  if (groqClient) {
+  // 4. 3rd provider fallback
+  if (thirdClient && thirdModel) {
     try {
-      const completion = await withTimeout(
-        (signal) =>
-          groqClient.chat.completions.create(
-            {
-              model: (
-                process.env.GROQ_MODEL || "openai/gpt-oss-120b"
-              ).trim(),
-              temperature,
-              response_format: { type: "json_object" },
-              messages: [
-                { role: "system", content: systemPrompt },
-                { role: "user", content: userPrompt },
-              ],
-            },
-            { signal }
-          ),
-        20000,
-        "Groq API"
-      );
-      const raw = completion.choices[0]?.message?.content || "";
-      const parsed = sanitizeFields(extractJSON(raw));
-      return { data: parsed, provider: "groq" };
+      const data = await callOpenAICompatible({
+        client: thirdClient,
+        model: thirdModel,
+        label: `Third Provider (${thirdModel})`,
+        systemPrompt,
+        userPrompt,
+        temperature,
+      });
+      return { data, provider: "third-provider" };
     } catch (err) {
-      console.error("Groq API fallback also failed:", err.message);
+      console.error("3rd AI provider fallback failed:", err.message);
       lastError = err;
     }
   }
