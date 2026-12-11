@@ -281,7 +281,7 @@ app.post("/api/explain-concept", async (req, res) => {
 RULES:
 1. Explain the core syllabus concept, rule, formula relationship, or scientific principle tested by the question.
 2. Address the likely misconception behind the student's wrong answer if one is provided.
-3. Give a short, clear rule of thumb or conceptual intuition—DO NOT dump the complete step-by-step worked solution for this exact question so the student still gets value from "Check Working".
+3. Give a short, clear rule of thumb or conceptual intuition — DO NOT dump the complete step-by-step worked solution for this exact question so the student still gets value from "Check Working".
 4. Wrap all math, chemical formulas, and units in $...$.
 5. Return ONLY valid JSON:
 {
