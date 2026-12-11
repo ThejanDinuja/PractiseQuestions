@@ -1,0 +1,10 @@
+node_modules/
+client/dist/
+server/igcse.db*
+server/*.db
+server/*.db-wal
+server/*.db-shm
+server/*.db-journal
+
+server/.env
+**/.env
