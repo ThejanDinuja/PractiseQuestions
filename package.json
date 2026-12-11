@@ -1,7 +1,9 @@
 {
   "name": "igcse-practice",
   "private": true,
+  "type": "module",
   "dependencies": {
+    "@google/genai": "^1.0.0",
     "@libsql/client": "^0.14.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
