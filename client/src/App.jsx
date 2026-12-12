@@ -5,6 +5,8 @@ import { getSubjectBySlug } from "./syllabus";
 import HomePage from "./pages/HomePage";
 import SubjectTopicsPage from "./pages/SubjectTopicsPage";
 import PracticePage from "./pages/PracticePage";
+import BatchExamPage from "./pages/BatchExamPage";
+import SavedPapersPage from "./pages/SavedPapersPage";
 import SessionsPage from "./pages/SessionsPage";
 
 const SLOT_CACHE_KEY = "igcse_unanswered_question_slots_v1";
@@ -33,11 +35,18 @@ function AppShell() {
   const location = useLocation();
   const pathParts = location.pathname.split("/").filter(Boolean);
 
-  // Only non-null when inside a subject route (e.g. /mathematics, /physics/waves, /chemistry/sessions)
   const matchedSubject = getSubjectBySlug(pathParts[0]);
   const isSessionsRoute = Boolean(matchedSubject && pathParts[1] === "sessions");
+  const isBatchRoute = Boolean(matchedSubject && pathParts[1] === "batch");
+  const isSavedPapersRoute = Boolean(
+    matchedSubject && pathParts[1] === "saved-papers"
+  );
   const activeTopicObj =
-    matchedSubject && pathParts.length >= 2 && !isSessionsRoute
+    matchedSubject &&
+    pathParts.length >= 2 &&
+    !isSessionsRoute &&
+    !isBatchRoute &&
+    !isSavedPapersRoute
       ? pathParts[1] === "mixed-questions"
         ? { id: "mixed-questions", name: "Mixed Questions" }
         : matchedSubject.topics.find((t) => t.id === pathParts[1])
@@ -55,6 +64,7 @@ function AppShell() {
   const slotCacheRef = useRef(readSlotCache());
   const questionRef = useRef(questionData);
   questionRef.current = questionData;
+  const activeFetchRef = useRef(null);
 
   const saveToSlotCache = useCallback((key, value) => {
     const next = { ...slotCacheRef.current };
@@ -65,6 +75,14 @@ function AppShell() {
     }
     slotCacheRef.current = next;
     writeSlotCache(next);
+  }, []);
+
+  const handleStopGenerating = useCallback(() => {
+    if (activeFetchRef.current) {
+      activeFetchRef.current.abort();
+      activeFetchRef.current = null;
+    }
+    setIsGenerating(false);
   }, []);
 
   useEffect(() => {
@@ -131,13 +149,18 @@ function AppShell() {
         saveToSlotCache(targetKey, null);
       }
 
-      // Reuse cached unanswered question when switching difficulty or opening a topic
       if (!forceSkip && !clearCurrentSlot && slotCacheRef.current[targetKey]) {
         setError("");
         setIsGenerating(false);
         setQuestionData(slotCacheRef.current[targetKey]);
         return;
       }
+
+      if (activeFetchRef.current) {
+        activeFetchRef.current.abort();
+      }
+      const controller = new AbortController();
+      activeFetchRef.current = controller;
 
       const currentDisplayed = questionRef.current;
       const skipQuestionId =
@@ -151,6 +174,7 @@ function AppShell() {
         const res = await fetch("/api/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             subjectCode,
             topicId: topicObj.id,
@@ -163,6 +187,8 @@ function AppShell() {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Failed to generate question.");
 
+        if (controller.signal.aborted) return;
+
         const resolvedKey = makeSlotKey(
           subjectCode,
           topicObj.id,
@@ -174,8 +200,15 @@ function AppShell() {
         if (data.sessionId) setActiveSessionId(data.sessionId);
         if (data.sessions) setSessions(data.sessions);
       } catch (err) {
-        setError(err.message);
+        if (err?.name === "AbortError") {
+          setError("Generation stopped.");
+        } else {
+          setError(err.message);
+        }
       } finally {
+        if (activeFetchRef.current === controller) {
+          activeFetchRef.current = null;
+        }
         setIsGenerating(false);
       }
     },
@@ -326,6 +359,21 @@ function AppShell() {
             }
           />
           <Route
+            path="/:subjectSlug/saved-papers"
+            element={<SavedPapersPage />}
+          />
+          <Route
+            path="/:subjectSlug/batch"
+            element={
+              <BatchExamPage
+                difficulty={difficulty}
+                activeSessionId={activeSessionId}
+                onStatsUpdate={setStats}
+                onSessionsUpdate={setSessions}
+              />
+            }
+          />
+          <Route
             path="/:subjectSlug/:topicId"
             element={
               <PracticePage
@@ -337,6 +385,7 @@ function AppShell() {
                 onStartTopic={handleStartTopic}
                 onSkipQuestion={handleSkipQuestion}
                 onNextQuestion={handleNextQuestionAfterAttempt}
+                onStopGenerating={handleStopGenerating}
                 onQuestionAnswered={handleQuestionAnswered}
                 onStatsUpdate={setStats}
                 onSessionsUpdate={setSessions}

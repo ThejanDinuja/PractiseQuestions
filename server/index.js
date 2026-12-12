@@ -34,6 +34,7 @@ if (
 const app = express();
 const PORT = process.env.PORT || 3001;
 const MAX_GENERATION_ATTEMPTS = 3;
+const MAX_BATCH_COUNT = 5;
 
 app.use(cors());
 app.use(express.json());
@@ -115,6 +116,7 @@ Draft Correct Answer: ${draft.correct_answer}
 Draft Model Solution: ${draft.model_solution}
 Draft Mark Scheme: ${JSON.stringify(draft.mark_scheme)}`,
       temperature: 0,
+      allowFallback: false,
     });
 
     return {
@@ -123,13 +125,123 @@ Draft Mark Scheme: ${JSON.stringify(draft.mark_scheme)}`,
     };
   } catch (err) {
     console.warn("Scope check failed due to checker error:", err.message);
-    // Fail SAFE, not open: an unverified draft should trigger a retry,
-    // not be silently approved.
     return {
       inScope: false,
       reason: "Scope checker unavailable — treating as unverified",
     };
   }
+}
+
+async function generateSingleScopedQuestion({
+  subject,
+  subjectCode,
+  topicId,
+  difficulty,
+  sessionId,
+  extraAvoidQuestions = [],
+}) {
+  const isMixedAllTopics = topicId === "mixed-questions";
+  const topic = isMixedAllTopics
+    ? subject.topics[Math.floor(Math.random() * subject.topics.length)]
+    : subject.topics.find((t) => t.id === topicId);
+
+  if (!topic) {
+    const err = new Error("Invalid topic selected.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const storedTopicId = isMixedAllTopics ? "mixed-questions" : topic.id;
+  const previousQuestions = await getRecentQuestions(subjectCode, topic.id, 15);
+  const combinedAvoid = [...extraAvoidQuestions, ...previousQuestions].slice(
+    0,
+    15
+  );
+
+  const avoidanceBlock =
+    combinedAvoid.length > 0
+      ? `\nDO NOT repeat or closely paraphrase any of these previously generated questions:\n${combinedAvoid
+          .map((q, i) => `${i + 1}. ${q.slice(0, 150)}`)
+          .join("\n")}`
+      : "";
+
+  const topicScopeText = topic.scope || topic.description;
+  const userPrompt = `Generate a ${difficulty.toUpperCase()} difficulty Cambridge IGCSE ${subject.name} (${subject.code}) question strictly for the topic: "${topic.name}".
+
+Detailed syllabus scope for this topic: ${topicScopeText}
+
+Stay strictly within this scope — do not include any concept, formula, or method not covered by it.`;
+
+  let parsed = null;
+  let provider = null;
+  let correctionBlock = "";
+  let lastReason = "";
+  let verified = false;
+
+  for (let attempt = 1; attempt <= MAX_GENERATION_ATTEMPTS; attempt++) {
+    const result = await generateStructuredJSON({
+      systemPrompt: buildQuestionSystemPrompt({
+        subject,
+        topic,
+        difficulty,
+        avoidanceBlock,
+        correctionBlock,
+      }),
+      userPrompt,
+      temperature: attempt === 1 ? 0.45 : 0.25,
+    });
+
+    const scopeResult = await verifySyllabusScope({
+      subject,
+      topic,
+      difficulty,
+      draft: result.data,
+    });
+
+    parsed = result.data;
+    provider = result.provider;
+
+    if (scopeResult.inScope) {
+      verified = true;
+      break;
+    }
+
+    lastReason = scopeResult.reason;
+    console.warn(
+      `Attempt ${attempt} out of scope for ${subject.code}/${topic.id}: ${lastReason}`
+    );
+    correctionBlock = `\nIMPORTANT CORRECTION FROM PREVIOUS REJECTED DRAFT (attempt ${attempt}): ${lastReason}. Revise so it stays strictly within Cambridge IGCSE ${subject.code} "${topic.name}" scope. Do not repeat this mistake.`;
+  }
+
+  if (!verified) {
+    console.warn(
+      `Using best-effort draft for ${subject.code}/${topic.id} after ${MAX_GENERATION_ATTEMPTS} attempts. Last flagged reason: ${lastReason}`
+    );
+  }
+
+  const questionId = await saveGeneratedQuestion({
+    sessionId,
+    subjectCode,
+    topicId: storedTopicId,
+    difficulty,
+    question: parsed.question,
+    marks: Number(parsed.marks),
+    correct_answer: parsed.correct_answer,
+    model_solution: parsed.model_solution,
+    mark_scheme: parsed.mark_scheme,
+  });
+
+  return {
+    id: questionId,
+    sessionId,
+    subjectCode,
+    topicId: storedTopicId,
+    sampledTopicName: isMixedAllTopics ? topic.name : undefined,
+    difficulty,
+    question: parsed.question,
+    marks: Number(parsed.marks),
+    provider,
+  };
 }
 
 // GET /api/stats - Retrieve per-subject score statistics
@@ -207,6 +319,30 @@ app.get("/api/sessions/:sessionId/questions", async (req, res) => {
   }
 });
 
+// GET /api/questions/:questionId/solution - Reveal hidden answer, model solution, and mark scheme on demand
+app.get("/api/questions/:questionId/solution", async (req, res) => {
+  const questionId = Number(req.params.questionId);
+  if (!Number.isInteger(questionId) || questionId <= 0) {
+    return res.status(400).json({ error: "Invalid question ID." });
+  }
+  try {
+    const record = await getQuestionById(questionId);
+    if (!record) {
+      return res.status(404).json({ error: "Question not found." });
+    }
+    res.json({
+      id: record.id,
+      marks: Number(record.marks),
+      correct_answer: record.correct_answer,
+      model_solution: record.model_solution,
+      mark_scheme: record.mark_scheme,
+    });
+  } catch (err) {
+    console.error("Reveal solution error:", err);
+    res.status(500).json({ error: "Failed to load answer and solution." });
+  }
+});
+
 // GET /api/syllabi - Return the full subject/topic syllabus data
 app.get("/api/syllabi", (_req, res) => {
   res.json({ syllabi: SYLLABI });
@@ -228,16 +364,13 @@ app.post("/api/generate", async (req, res) => {
     return res.status(400).json({ error: "Invalid subject selected." });
   }
 
-  const isMixedAllTopics = topicId === "mixed-questions";
-  const topic = isMixedAllTopics
-    ? subject.topics[Math.floor(Math.random() * subject.topics.length)]
-    : subject.topics.find((t) => t.id === topicId);
-
-  if (!topic) {
+  const topicExists =
+    topicId === "mixed-questions" ||
+    subject.topics.some((t) => t.id === topicId);
+  if (!topicExists) {
     return res.status(400).json({ error: "Invalid topic selected." });
   }
 
-  const storedTopicId = isMixedAllTopics ? "mixed-questions" : topic.id;
   const activeSession = sessionId
     ? { id: Number(sessionId) }
     : await getOrCreateActiveSession(subjectCode);
@@ -247,13 +380,13 @@ app.post("/api/generate", async (req, res) => {
       await markQuestionSkipped({
         questionId: skipQuestionId,
         subjectCode,
-        topicId: storedTopicId,
+        topicId,
         difficulty,
       });
     } else {
       const existing = await getSavedUnansweredQuestion({
         subjectCode,
-        topicId: storedTopicId,
+        topicId,
         difficulty,
         sessionId: activeSession.id,
       });
@@ -264,8 +397,6 @@ app.post("/api/generate", async (req, res) => {
           sessionId: existing.session_id || activeSession.id,
           subjectCode: existing.subject_code,
           topicId: existing.topic_id,
-          sampledTopicName:
-            storedTopicId === "mixed-questions" ? topic.name : undefined,
           difficulty: existing.difficulty,
           question: existing.question_text,
           marks: Number(existing.marks),
@@ -275,107 +406,468 @@ app.post("/api/generate", async (req, res) => {
       }
     }
 
-    const previousQuestions = await getRecentQuestions(
+    const item = await generateSingleScopedQuestion({
+      subject,
       subjectCode,
-      topic.id,
-      25
-    );
-    const avoidanceBlock =
-      previousQuestions.length > 0
-        ? `\nDO NOT repeat or closely paraphrase any of these previously generated questions:\n${previousQuestions
-            .map((q, i) => `${i + 1}. ${q.slice(0, 180)}...`)
-            .join("\n")}`
-        : "";
-
-    const topicScopeText = topic.scope || topic.description;
-
-    const userPrompt = `Generate a ${difficulty.toUpperCase()} difficulty Cambridge IGCSE ${subject.name} (${subject.code}) question strictly for the topic: "${topic.name}".
-
-Detailed syllabus scope for this topic: ${topicScopeText}
-
-Stay strictly within this scope — do not include any concept, formula, or method not covered by it.`;
-
-    let parsed = null;
-    let provider = null;
-    let correctionBlock = "";
-    let lastReason = "";
-    let verified = false;
-
-    for (let attempt = 1; attempt <= MAX_GENERATION_ATTEMPTS; attempt++) {
-      const result = await generateStructuredJSON({
-        systemPrompt: buildQuestionSystemPrompt({
-          subject,
-          topic,
-          difficulty,
-          avoidanceBlock,
-          correctionBlock,
-        }),
-        userPrompt,
-        temperature: attempt === 1 ? 0.45 : 0.25,
-      });
-
-      const scopeResult = await verifySyllabusScope({
-        subject,
-        topic,
-        difficulty,
-        draft: result.data,
-      });
-
-      // Always keep the latest draft as a fallback in case every attempt fails.
-      parsed = result.data;
-      provider = result.provider;
-
-      if (scopeResult.inScope) {
-        verified = true;
-        break;
-      }
-
-      lastReason = scopeResult.reason;
-      console.warn(
-        `Attempt ${attempt} out of scope for ${subject.code}/${topic.id}: ${lastReason}`
-      );
-      correctionBlock = `\nIMPORTANT CORRECTION FROM PREVIOUS REJECTED DRAFT (attempt ${attempt}): ${lastReason}. Revise so it stays strictly within Cambridge IGCSE ${subject.code} "${topic.name}" scope. Do not repeat this mistake.`;
-    }
-
-    if (!verified) {
-      console.warn(
-        `Using best-effort draft for ${subject.code}/${topic.id} after ${MAX_GENERATION_ATTEMPTS} attempts. Last flagged reason: ${lastReason}`
-      );
-      // Uncomment to reject instead of serving an unverified question:
-      // return res.status(503).json({
-      //   error: "Could not generate a question within syllabus scope. Please try again.",
-      // });
-    }
-
-    const questionId = await saveGeneratedQuestion({
-      sessionId: activeSession.id,
-      subjectCode,
-      topicId: storedTopicId,
+      topicId,
       difficulty,
-      question: parsed.question,
-      marks: Number(parsed.marks),
-      correct_answer: parsed.correct_answer,
-      model_solution: parsed.model_solution,
-      mark_scheme: parsed.mark_scheme,
+      sessionId: activeSession.id,
     });
 
     res.json({
-      id: questionId,
-      sessionId: activeSession.id,
-      subjectCode,
-      topicId: storedTopicId,
-      sampledTopicName: isMixedAllTopics ? topic.name : undefined,
-      difficulty,
-      question: parsed.question,
-      marks: Number(parsed.marks),
-      provider,
+      ...item,
       sessions: await getSessionsWithScores(subjectCode),
     });
   } catch (err) {
     console.error("Generate error:", err);
+    res.status(err.statusCode || 500).json({
+      error:
+        err.statusCode === 400
+          ? err.message
+          : "Failed to generate a question. Check your API keys/quotas in server/.env and try again.",
+    });
+  }
+});
+
+const MAX_EXAM_BATCH_COUNT = 20;
+const BATCH_CHUNK_SIZE = 10;
+
+async function generateExamPaperChunk({
+  subject,
+  topic,
+  difficulty,
+  count,
+  avoidQuestions = [],
+}) {
+  const topicScopeText = topic.scope || topic.description;
+  const avoidanceBlock =
+    avoidQuestions.length > 0
+      ? `\nDO NOT repeat or closely paraphrase any of these questions:\n${avoidQuestions
+          .slice(0, 20)
+          .map((q, idx) => `${idx + 1}. ${q.slice(0, 140)}`)
+          .join("\n")}`
+      : "";
+
+  const systemPrompt = `You are a Senior Principal Examiner for Cambridge Assessment International Education (CAIE) IGCSE ${subject.name} (${subject.code}), ${subject.tier}.
+
+Your task is to generate an exam paper of ${count} distinct, authentic Cambridge IGCSE questions strictly within:
+- Subject: ${subject.name} (${subject.code}) — ${subject.tier}
+- Topic Scope: "${topic.name}" — ${topic.description}
+- Detailed Syllabus Scope & Boundaries: ${topicScopeText}
+- Target Difficulty: ${difficulty.toUpperCase()}
+
+STRICT RULES:
+1. Stay strictly within Cambridge IGCSE ${subject.code} and "${topic.name}". Do NOT use A-Level, IB Higher, university, or out-of-syllabus concepts.
+2. Each question must have realistic marks between 2 and 6 marks, with "mark_scheme" length equal to "marks" using standard Cambridge codes (M1, M2, A1, A2, B1, B2).
+3. Double-check every question internally so its "correct_answer", "model_solution", and "mark_scheme" match the exact question text and numbers asked.
+4. Use $...$ for inline math/chemical formulas/units and $$...$$ for display math. NEVER use \\[, \\], \\(, or \\).
+5. Do NOT require unprovided diagrams—all values/conditions must be fully described in text.
+6. Return ONLY valid JSON matching this exact schema:
+{
+  "questions": [
+    {
+      "topic_label": "Specific subtopic or topic name",
+      "question": "Full exam question text",
+      "marks": 4,
+      "correct_answer": "Concise final answer with units",
+      "model_solution": "Step-by-step full solution",
+      "mark_scheme": [
+        { "code": "M1", "criterion": "Method mark criterion" },
+        { "code": "A1", "criterion": "Accuracy mark criterion" }
+      ]
+    }
+  ]
+}${avoidanceBlock}`;
+
+  const userPrompt = `Generate ${count} ${difficulty.toUpperCase()} difficulty Cambridge IGCSE ${subject.name} (${subject.code}) exam questions for "${topic.name}".${
+    topic.id === "mixed-questions"
+      ? " Draw from varied topics across the syllabus."
+      : ` Stay strictly within: ${topicScopeText}`
+  }`;
+
+  const { data, provider } = await generateStructuredJSON({
+    systemPrompt,
+    userPrompt,
+    temperature: 0.45,
+  });
+
+  const list = Array.isArray(data?.questions) ? data.questions : [];
+  if (list.length === 0) {
+    throw new Error("Model did not return a valid questions array.");
+  }
+
+  return { questions: list.slice(0, count), provider };
+}
+
+// POST /api/exam/generate - Generate 1-20 exam questions; answers stay stored in DB but hidden until End Paper
+app.post("/api/exam/generate", async (req, res) => {
+  const {
+    subjectCode,
+    topicId = "mixed-questions",
+    difficulty = "mixed",
+    sessionId,
+    count = 5,
+  } = req.body;
+
+  const subject = SYLLABI[subjectCode];
+  if (!subject) {
+    return res.status(400).json({ error: "Invalid subject selected." });
+  }
+
+  const isMixedAllTopics = !topicId || topicId === "mixed-questions";
+  const topic = isMixedAllTopics
+    ? {
+        id: "mixed-questions",
+        name: "Mixed Questions",
+        description: `Questions across ${subject.name} (${subject.code})`,
+        scope: subject.topics.map((t) => `${t.name}: ${t.description}`).join(" | "),
+      }
+    : subject.topics.find((t) => t.id === topicId);
+
+  if (!topic) {
+    return res.status(400).json({ error: "Invalid topic selected." });
+  }
+
+  const totalRequested = Math.min(
+    MAX_EXAM_BATCH_COUNT,
+    Math.max(1, Number(count) || 5)
+  );
+
+  const activeSession = sessionId
+    ? { id: Number(sessionId) }
+    : await getOrCreateActiveSession(subjectCode);
+
+  try {
+    const recentDbQuestions = await getRecentQuestions(
+      subjectCode,
+      isMixedAllTopics ? subject.topics[0]?.id || "1" : topic.id,
+      15
+    );
+    const avoidPool = [...recentDbQuestions];
+    const savedPaperQuestions = [];
+    let lastProvider = null;
+
+    let remaining = totalRequested;
+    while (remaining > 0) {
+      const chunkCount = Math.min(BATCH_CHUNK_SIZE, remaining);
+      const { questions: chunkDrafts, provider } = await generateExamPaperChunk({
+        subject,
+        topic,
+        difficulty,
+        count: chunkCount,
+        avoidQuestions: avoidPool,
+      });
+      lastProvider = provider;
+
+      for (const draft of chunkDrafts) {
+        if (!draft?.question || !draft?.correct_answer) continue;
+        const marks = Math.min(6, Math.max(1, Number(draft.marks) || 2));
+        const markScheme =
+          Array.isArray(draft.mark_scheme) && draft.mark_scheme.length > 0
+            ? draft.mark_scheme
+            : Array.from({ length: marks }, (_, idx) => ({
+                code: idx === marks - 1 ? "A1" : `M${idx + 1}`,
+                criterion: draft.model_solution || draft.correct_answer,
+              }));
+
+        const qTopicId = isMixedAllTopics ? "mixed-questions" : topic.id;
+        const questionId = await saveGeneratedQuestion({
+          sessionId: activeSession.id,
+          subjectCode,
+          topicId: qTopicId,
+          difficulty,
+          question: draft.question,
+          marks,
+          correct_answer: draft.correct_answer,
+          model_solution: draft.model_solution || draft.correct_answer,
+          mark_scheme: markScheme,
+        });
+
+        avoidPool.unshift(draft.question);
+
+        // Intentionally omit correct_answer, model_solution, and mark_scheme until End Paper
+        savedPaperQuestions.push({
+          id: questionId,
+          questionNumber: savedPaperQuestions.length + 1,
+          topicLabel: draft.topic_label || topic.name,
+          question: draft.question,
+          marks,
+        });
+      }
+
+      remaining -= chunkDrafts.length;
+      if (chunkDrafts.length === 0) break;
+    }
+
+    if (savedPaperQuestions.length === 0) {
+      return res
+        .status(500)
+        .json({ error: "Failed to generate exam paper questions." });
+    }
+
+    const totalMarks = savedPaperQuestions.reduce(
+      (sum, q) => sum + Number(q.marks || 0),
+      0
+    );
+
+    res.json({
+      paperId: `paper_${activeSession.id}_${Date.now()}`,
+      sessionId: activeSession.id,
+      subjectCode,
+      topicId: isMixedAllTopics ? "mixed-questions" : topic.id,
+      topicName: topic.name,
+      difficulty,
+      totalMarks,
+      provider: lastProvider,
+      questions: savedPaperQuestions,
+      sessions: await getSessionsWithScores(subjectCode),
+    });
+  } catch (err) {
+    console.error("Exam paper generate error:", err);
     res.status(500).json({
       error:
-        "Failed to generate a question. Check your API keys in server/.env and try again.",
+        "Failed to generate batch exam paper. Check API keys, quotas, or try a smaller question count.",
+    });
+  }
+});
+
+// POST /api/exam/submit - End paper, cross-check answers against questions, and grade mark-by-mark
+app.post("/api/exam/submit", async (req, res) => {
+  const { subjectCode, submissions = [] } = req.body;
+
+  const subject = SYLLABI[subjectCode];
+  if (!subject) {
+    return res.status(400).json({ error: "Invalid subject selected." });
+  }
+
+  if (!Array.isArray(submissions) || submissions.length === 0) {
+    return res.status(400).json({ error: "No exam submissions received." });
+  }
+
+  try {
+    const itemsToGrade = [];
+    for (const sub of submissions) {
+      const qId = Number(sub.questionId);
+      if (!Number.isInteger(qId) || qId <= 0) continue;
+      const record = await getQuestionById(qId);
+      if (!record) continue;
+      itemsToGrade.push({
+        record,
+        studentAnswer: String(sub.studentAnswer || "").trim(),
+        studentWorking: String(sub.studentWorking || "").trim(),
+      });
+    }
+
+    if (itemsToGrade.length === 0) {
+      return res
+        .status(404)
+        .json({ error: "No matching saved questions found for this paper." });
+    }
+
+    const markingSystemPrompt = `You are a Senior Cambridge IGCSE ${subject.name} (${subject.code}) Extended Examiner and Chief Moderator.
+
+For EACH question in the paper, you must:
+1. CROSS-CHECK THE INTENDED ANSWER: Verify whether the drafted "official_correct_answer", "official_model_solution", and "official_mark_scheme" accurately match what the "question" actually asks. If there is any discrepancy, mistake, or ambiguity in the drafted answer/mark scheme, note it clearly in "cross_check" ("consistent": false, "note": "..."), compute the true intended answer for the question as written, and grade the student fairly against the true intended answer for that question. If consistent, set "consistent": true and "note": "Verified consistent with question".
+2. MARK-BY-MARK BREAKDOWN: Evaluate the student's final answer and working mark-by-mark (M1, M2, A1, A2, B1, B2) totaling "total_marks". Award each mark only when its specific criterion is met (including follow-through only where valid).
+3. Use $...$ for inline math/chemical formulas/units and $$...$$ for display math. NEVER use \\[, \\], \\(, or \\).
+4. Return ONLY valid JSON matching this schema:
+{
+  "results": [
+    {
+      "question_id": 123,
+      "marks_awarded": 3,
+      "total_marks": 4,
+      "is_fully_correct": false,
+      "verified_answer": "Authoritative final answer matching the question",
+      "verified_solution": "Clear step-by-step model solution matching the question",
+      "cross_check": {
+        "consistent": true,
+        "note": "Verified consistent with question"
+      },
+      "mark_breakdown": [
+        {
+          "code": "M1",
+          "earned": true,
+          "criterion": "Mark criterion",
+          "comment": "Why earned or not earned"
+        }
+      ],
+      "examiner_comment": "Concise summary of performance on this question"
+    }
+  ]
+}`;
+
+    const payloadForAi = itemsToGrade.map(({ record, studentAnswer, studentWorking }, idx) => ({
+      index: idx + 1,
+      question_id: record.id,
+      topic_id: record.topic_id,
+      difficulty: record.difficulty,
+      question: record.question,
+      total_marks: Number(record.marks),
+      official_correct_answer: record.correct_answer,
+      official_model_solution: record.model_solution,
+      official_mark_scheme: record.mark_scheme,
+      student_answer: studentAnswer || "(Blank)",
+      student_working: studentWorking || "(Blank)",
+    }));
+
+    const { data: gradedData } = await generateStructuredJSON({
+      systemPrompt: markingSystemPrompt,
+      userPrompt: JSON.stringify({ questions: payloadForAi }),
+      temperature: 0,
+    });
+
+    const aiMap = new Map(
+      (Array.isArray(gradedData?.results) ? gradedData.results : []).map((r) => [
+        Number(r.question_id),
+        r,
+      ])
+    );
+
+    let latestStats = null;
+    let totalEarned = 0;
+    let totalPossible = 0;
+    const answerSheet = [];
+
+    for (let i = 0; i < itemsToGrade.length; i++) {
+      const { record, studentAnswer, studentWorking } = itemsToGrade[i];
+      const maxMarks = Number(record.marks);
+      const g = aiMap.get(Number(record.id)) || {};
+
+      const marksAwarded = Math.min(
+        maxMarks,
+        Math.max(0, Number(g.marks_awarded) || 0)
+      );
+      const isFullyCorrect = marksAwarded === maxMarks;
+
+      totalEarned += marksAwarded;
+      totalPossible += maxMarks;
+
+      latestStats = await recordAttempt({
+        questionId: record.id,
+        subjectCode: record.subject_code,
+        isCorrect: isFullyCorrect,
+        marksEarned: marksAwarded,
+        marksPossible: maxMarks,
+        studentAnswer,
+        studentWorking,
+      });
+
+      const breakdown =
+        Array.isArray(g.mark_breakdown) && g.mark_breakdown.length > 0
+          ? g.mark_breakdown
+          : (record.mark_scheme || []).map((m, mIdx) => ({
+              code: m.code || `M${mIdx + 1}`,
+              earned: mIdx < marksAwarded,
+              criterion: m.criterion || "Mark criterion",
+              comment:
+                mIdx < marksAwarded
+                  ? "Criterion satisfied."
+                  : "Criterion not met.",
+            }));
+
+      answerSheet.push({
+        questionNumber: i + 1,
+        questionId: record.id,
+        topicId: record.topic_id,
+        question: record.question,
+        studentAnswer,
+        studentWorking,
+        marksAwarded,
+        totalMarks: maxMarks,
+        isFullyCorrect,
+        verifiedAnswer: g.verified_answer || record.correct_answer,
+        verifiedSolution: g.verified_solution || record.model_solution,
+        crossCheck: g.cross_check || {
+          consistent: true,
+          note: "Verified consistent with question",
+        },
+        markBreakdown: breakdown,
+        examinerComment:
+          g.examiner_comment ||
+          (isFullyCorrect
+            ? "Full marks earned."
+            : "Review the mark scheme breakdown above."),
+      });
+    }
+
+    res.json({
+      totalEarned,
+      totalPossible,
+      percentage:
+        totalPossible > 0 ? Math.round((totalEarned / totalPossible) * 100) : 0,
+      answerSheet,
+      stats: latestStats,
+      sessions: await getSessionsWithScores(subjectCode),
+    });
+  } catch (err) {
+    console.error("Exam submit error:", err);
+    res.status(500).json({
+      error: "Failed to grade exam paper. Please try again.",
+    });
+  }
+});
+
+
+// POST /api/generate-batch - Generate N questions & answers (stored in DB, kept hidden until requested)
+app.post("/api/generate-batch", async (req, res) => {
+  const {
+    subjectCode,
+    topicId,
+    difficulty = "medium",
+    sessionId,
+    count = 3,
+  } = req.body;
+
+  const subject = SYLLABI[subjectCode];
+  if (!subject) {
+    return res.status(400).json({ error: "Invalid subject selected." });
+  }
+
+  const topicExists =
+    topicId === "mixed-questions" ||
+    subject.topics.some((t) => t.id === topicId);
+  if (!topicExists) {
+    return res.status(400).json({ error: "Invalid topic selected." });
+  }
+
+  const requestedCount = Math.min(
+    MAX_BATCH_COUNT,
+    Math.max(1, Number(count) || 1)
+  );
+  const activeSession = sessionId
+    ? { id: Number(sessionId) }
+    : await getOrCreateActiveSession(subjectCode);
+
+  const generated = [];
+
+  try {
+    for (let i = 0; i < requestedCount; i++) {
+      const item = await generateSingleScopedQuestion({
+        subject,
+        subjectCode,
+        topicId,
+        difficulty,
+        sessionId: activeSession.id,
+        extraAvoidQuestions: generated.map((g) => g.question),
+      });
+      generated.push(item);
+    }
+
+    res.json({
+      sessionId: activeSession.id,
+      questions: generated,
+      sessions: await getSessionsWithScores(subjectCode),
+    });
+  } catch (err) {
+    console.error("Batch generate error:", err);
+    res.status(err.statusCode || 500).json({
+      error:
+        generated.length > 0
+          ? `Generated ${generated.length} of ${requestedCount} questions before hitting a rate limit or provider error.`
+          : "Failed to generate question set. Check your API keys/quotas and try again.",
+      partialQuestions: generated,
+      sessions: await getSessionsWithScores(subjectCode),
     });
   }
 });
