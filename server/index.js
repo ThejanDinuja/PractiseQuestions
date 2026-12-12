@@ -432,37 +432,95 @@ app.post("/api/generate", async (req, res) => {
 const MAX_EXAM_BATCH_COUNT = 20;
 const BATCH_CHUNK_SIZE = 10;
 
+const QUESTION_ANGLES = [
+  "multi-step numerical calculation with unit conversion",
+  "graph/data interpretation or proportional reasoning",
+  "explain why/how using syllabus definitions and cause-effect",
+  "compare two scenarios or predict what changes when a variable alters",
+  "reverse/working-backwards problem (given final/intermediate value, find initial value)",
+  "practical lab/experimental setup, error source, or measurement accuracy",
+];
+
+function normalizeQuestionFingerprint(text = "") {
+  return String(text)
+    .toLowerCase()
+    .replace(/\$[^$]*\$/g, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(
+      /\b(calculate|find|determine|state|explain|show|that|the|a|an|of|in|for|is|are|what|given)\b/g,
+      " "
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isTooSimilarToPool(candidateText, pool) {
+  const candFp = normalizeQuestionFingerprint(candidateText);
+  if (!candFp) return false;
+  const candTokens = new Set(candFp.split(" ").filter((t) => t.length > 2));
+  if (candTokens.size === 0) return false;
+
+  for (const existing of pool) {
+    const existFp = normalizeQuestionFingerprint(existing);
+    if (!existFp) continue;
+    if (candFp === existFp) return true;
+
+    const existTokens = new Set(existFp.split(" ").filter((t) => t.length > 2));
+    if (existTokens.size === 0) continue;
+
+    let overlap = 0;
+    for (const tok of candTokens) {
+      if (existTokens.has(tok)) overlap++;
+    }
+    const similarity = overlap / Math.min(candTokens.size, existTokens.size);
+    if (similarity >= 0.75) return true;
+  }
+  return false;
+}
+
 async function generateExamPaperChunk({
   subject,
   topic,
   difficulty,
   count,
+  startIndex = 0,
   avoidQuestions = [],
 }) {
   const topicScopeText = topic.scope || topic.description;
+
+  const slotPlan = Array.from({ length: count }, (_, idx) => {
+    const qNum = startIndex + idx + 1;
+    const angle = QUESTION_ANGLES[(qNum - 1) % QUESTION_ANGLES.length];
+    const targetMarks = ((qNum + idx) % 4) + 2;
+    return `  - Q${qNum}: ~${targetMarks} marks | Style: ${angle}`;
+  }).join("\n");
+
   const avoidanceBlock =
     avoidQuestions.length > 0
-      ? `\nDO NOT repeat or closely paraphrase any of these questions:\n${avoidQuestions
-          .slice(0, 20)
-          .map((q, idx) => `${idx + 1}. ${q.slice(0, 140)}`)
+      ? `\nDO NOT repeat or closely paraphrase any of these existing or already-planned questions (change the physical/chemical/math context, unknown quantity, and numbers completely):\n${avoidQuestions
+          .slice(-30)
+          .map((q, idx) => `${idx + 1}. ${q.slice(0, 150)}`)
           .join("\n")}`
       : "";
 
   const systemPrompt = `You are a Senior Principal Examiner for Cambridge Assessment International Education (CAIE) IGCSE ${subject.name} (${subject.code}), ${subject.tier}.
 
-Your task is to generate an exam paper of ${count} distinct, authentic Cambridge IGCSE questions strictly within:
+Your task is to generate an exam paper of ${count} distinct, non-repetitive Cambridge IGCSE questions strictly within:
 - Subject: ${subject.name} (${subject.code}) — ${subject.tier}
 - Topic Scope: "${topic.name}" — ${topic.description}
 - Detailed Syllabus Scope & Boundaries: ${topicScopeText}
 - Target Difficulty: ${difficulty.toUpperCase()}
 
-STRICT RULES:
-1. Stay strictly within Cambridge IGCSE ${subject.code} and "${topic.name}". Do NOT use A-Level, IB Higher, university, or out-of-syllabus concepts.
-2. Each question must have realistic marks between 2 and 6 marks, with "mark_scheme" length equal to "marks" using standard Cambridge codes (M1, M2, A1, A2, B1, B2).
-3. Double-check every question internally so its "correct_answer", "model_solution", and "mark_scheme" match the exact question text and numbers asked.
-4. Use $...$ for inline math/chemical formulas/units and $$...$$ for display math. NEVER use \\[, \\], \\(, or \\).
-5. Do NOT require unprovided diagrams—all values/conditions must be fully described in text.
-6. Return ONLY valid JSON matching this exact schema:
+VARIETY & ANTI-REPETITION RULES:
+1. Every question in the batch MUST test a different sub-concept, unknown variable, real-world scenario, or command style. Never use the same scenario or identical sentence structure twice in a row.
+2. Follow this per-question variety plan:
+${slotPlan}
+3. Stay strictly within Cambridge IGCSE ${subject.code} and "${topic.name}". Do NOT use A-Level, IB Higher, university, or out-of-syllabus concepts.
+4. Each question must have realistic marks between 2 and 6 marks, with "mark_scheme" length equal to "marks" using standard Cambridge codes (M1, M2, A1, A2, B1, B2).
+5. Double-check every question internally so its "correct_answer", "model_solution", and "mark_scheme" match the exact question text and numbers asked.
+6. Use $...$ for inline math/chemical formulas/units and $$...$$ for display math. NEVER use \\[, \\], \\(, or \\).
+7. Do NOT require unprovided diagrams—all values/conditions must be fully described in text.
+8. Return ONLY valid JSON matching this exact schema:
 {
   "questions": [
     {
@@ -479,16 +537,16 @@ STRICT RULES:
   ]
 }${avoidanceBlock}`;
 
-  const userPrompt = `Generate ${count} ${difficulty.toUpperCase()} difficulty Cambridge IGCSE ${subject.name} (${subject.code}) exam questions for "${topic.name}".${
+  const userPrompt = `Generate ${count} varied, non-repetitive ${difficulty.toUpperCase()} difficulty Cambridge IGCSE ${subject.name} (${subject.code}) exam questions for "${topic.name}".${
     topic.id === "mixed-questions"
-      ? " Draw from varied topics across the syllabus."
-      : ` Stay strictly within: ${topicScopeText}`
+      ? " Spread questions across distinct topics in the syllabus with no two consecutive questions from the same topic."
+      : ` Cover distinct sub-aspects within: ${topicScopeText}`
   }`;
 
   const { data, provider } = await generateStructuredJSON({
     systemPrompt,
     userPrompt,
-    temperature: 0.45,
+    temperature: 0.7,
   });
 
   const list = Array.isArray(data?.questions) ? data.questions : [];
@@ -541,7 +599,7 @@ app.post("/api/exam/generate", async (req, res) => {
     const recentDbQuestions = await getRecentQuestions(
       subjectCode,
       isMixedAllTopics ? subject.topics[0]?.id || "1" : topic.id,
-      15
+      20
     );
     const avoidPool = [...recentDbQuestions];
     const savedPaperQuestions = [];
@@ -555,12 +613,16 @@ app.post("/api/exam/generate", async (req, res) => {
         topic,
         difficulty,
         count: chunkCount,
+        startIndex: savedPaperQuestions.length,
         avoidQuestions: avoidPool,
       });
       lastProvider = provider;
 
+      let acceptedInChunk = 0;
       for (const draft of chunkDrafts) {
         if (!draft?.question || !draft?.correct_answer) continue;
+        if (isTooSimilarToPool(draft.question, avoidPool)) continue;
+
         const marks = Math.min(6, Math.max(1, Number(draft.marks) || 2));
         const markScheme =
           Array.isArray(draft.mark_scheme) && draft.mark_scheme.length > 0
@@ -583,7 +645,8 @@ app.post("/api/exam/generate", async (req, res) => {
           mark_scheme: markScheme,
         });
 
-        avoidPool.unshift(draft.question);
+        avoidPool.push(draft.question);
+        acceptedInChunk++;
 
         // Intentionally omit correct_answer, model_solution, and mark_scheme until End Paper
         savedPaperQuestions.push({
@@ -593,10 +656,12 @@ app.post("/api/exam/generate", async (req, res) => {
           question: draft.question,
           marks,
         });
+
+        if (savedPaperQuestions.length >= totalRequested) break;
       }
 
-      remaining -= chunkDrafts.length;
-      if (chunkDrafts.length === 0) break;
+      remaining = totalRequested - savedPaperQuestions.length;
+      if (acceptedInChunk === 0) break;
     }
 
     if (savedPaperQuestions.length === 0) {
@@ -808,7 +873,6 @@ For EACH question in the paper, you must:
   }
 });
 
-
 // POST /api/generate-batch - Generate N questions & answers (stored in DB, kept hidden until requested)
 app.post("/api/generate-batch", async (req, res) => {
   const {
@@ -911,46 +975,51 @@ RULES:
 }`;
 
   try {
-    const { data: parsed } = await generateStructuredJSON({
+    const { data: result } = await generateStructuredJSON({
       systemPrompt,
       userPrompt: `Question (${record.marks} marks): ${record.question}
-Official Correct Answer: ${record.correct_answer}
-Official Mark Scheme: ${JSON.stringify(record.mark_scheme)}
-Model Solution Steps: ${record.model_solution}
+Official Final Answer: ${record.correct_answer}
+Model Solution: ${record.model_solution}
+Mark Scheme: ${JSON.stringify(record.mark_scheme)}
 Student's Final Answer: ${studentAnswer}`,
       temperature: 0,
     });
 
-    const isCorrect = Boolean(parsed.is_correct);
-
-    const stats = await recordAttempt({
+    const isCorrect = Boolean(result.is_correct);
+    const marksEarned = isCorrect ? Number(record.marks) : 0;
+    const updatedStats = await recordAttempt({
       questionId: record.id,
       subjectCode: record.subject_code,
       isCorrect,
-      marksEarned: isCorrect ? record.marks : 0,
-      marksPossible: record.marks,
+      marksEarned,
+      marksPossible: Number(record.marks),
       studentAnswer,
     });
+
+    const stepMarks =
+      Array.isArray(result.step_marks) && result.step_marks.length > 0
+        ? result.step_marks
+        : (record.mark_scheme || []).map((m, idx) => ({
+            code: m.code || `M${idx + 1}`,
+            step: record.model_solution,
+            criterion: m.criterion,
+          }));
 
     res.json({
       is_correct: isCorrect,
       correct_answer: record.correct_answer,
-      feedback: parsed.feedback,
-      step_marks: Array.isArray(parsed.step_marks)
-        ? parsed.step_marks
-        : record.mark_scheme,
-      stats,
+      feedback: result.feedback,
+      step_marks: stepMarks,
+      stats: updatedStats,
       sessions: await getSessionsWithScores(record.subject_code),
     });
   } catch (err) {
     console.error("Check answer error:", err);
-    res
-      .status(500)
-      .json({ error: "Failed to evaluate answer. Please try again." });
+    res.status(500).json({ error: "Failed to evaluate your answer." });
   }
 });
 
-// POST /api/explain-concept - Deeper concept explanation for a wrong final answer (no full solution spoiler)
+// POST /api/explain-concept - Explain the underlying concept & pitfall when a student gets a question wrong
 app.post("/api/explain-concept", async (req, res) => {
   const { questionId, studentAnswer = "" } = req.body;
 
@@ -960,52 +1029,60 @@ app.post("/api/explain-concept", async (req, res) => {
   }
 
   const subject = SYLLABI[record.subject_code];
+  const topic =
+    subject?.topics.find((t) => t.id === record.topic_id) || {
+      name: record.topic_id,
+      description: "",
+      scope: "",
+    };
 
-  const systemPrompt = `You are a supportive Cambridge IGCSE ${subject.name} (${subject.code}) Extended tutor helping a student understand the underlying concept behind a question they got wrong.
+  const systemPrompt = `You are a patient, insightful Cambridge IGCSE ${subject.name} (${subject.code}) tutor helping a student understand WHY an answer works conceptually after getting a question wrong.
 
 RULES:
-1. Explain the core syllabus concept, rule, formula relationship, or scientific principle tested by the question.
-2. Address the likely misconception behind the student's wrong answer if one is provided.
-3. Give a short, clear rule of thumb or conceptual intuition—DO NOT dump the complete step-by-step worked solution for this exact question so the student still gets value from "Check Working".
-4. Wrap all math, chemical formulas, and units in $...$. NEVER use \\[, \\], \\(, or \\) as delimiters.
-5. Return ONLY valid JSON:
+1. Focus on the underlying concept, rule, or relationship behind the question—do NOT just repeat the step-by-step calculation.
+2. Keep "concept_title" concise (3-7 words).
+3. Keep "explanation" clear, structured, and easy to grasp at IGCSE level (2-4 sentences or short points).
+4. Include "common_pitfall" highlighting a frequent student mistake on this concept.
+5. Format all math, chemical formulas, and units using $...$ or $$...$$. NEVER use \\[, \\], \\(, or \\).
+6. Return ONLY valid JSON matching this schema:
 {
-  "concept_title": "Short title of the underlying IGCSE concept",
-  "explanation": "Clear 3-5 sentence concept breakdown with LaTeX formatting.",
-  "common_pitfall": "One concise tip on what Extended candidates commonly miss here."
+  "concept_title": "Short title of the underlying concept",
+  "explanation": "Clear conceptual explanation of why the rule/principle applies here",
+  "common_pitfall": "Common mistake students make with this concept"
 }`;
 
   try {
-    const { data: parsed } = await generateStructuredJSON({
+    const { data } = await generateStructuredJSON({
       systemPrompt,
-      userPrompt: `Subject: ${subject.name} (${subject.code}) Extended
-Topic: ${record.topic_id}
+      userPrompt: `Subject: ${subject.name} (${subject.code})
+Topic: ${topic.name}
 Question: ${record.question}
-Student's Answer: ${studentAnswer || "(blank)"}`,
-      temperature: 0.4,
+Student's Answer: ${studentAnswer || "(none)"}
+Official Answer: ${record.correct_answer}
+Model Solution: ${record.model_solution}`,
+      temperature: 0.3,
     });
 
     res.json({
-      concept_title: parsed.concept_title,
-      explanation: parsed.explanation,
-      common_pitfall: parsed.common_pitfall,
+      concept_title: data.concept_title || topic.name,
+      explanation: data.explanation || record.model_solution,
+      common_pitfall: data.common_pitfall || "",
     });
   } catch (err) {
     console.error("Explain concept error:", err);
-    res.status(500).json({
-      error: "Failed to load concept explanation. Please try again.",
-    });
+    res
+      .status(500)
+      .json({ error: "Failed to generate concept explanation." });
   }
 });
 
-// POST /api/check-working - Mark step-by-step working like a Cambridge examiner (M/A/B marks) + full model solution
+// POST /api/check-working - Mark step-by-step working against the Cambridge mark scheme
 app.post("/api/check-working", async (req, res) => {
   const { questionId, studentAnswer = "", studentWorking = "" } = req.body;
 
   if (!studentWorking.trim() && !studentAnswer.trim()) {
     return res.status(400).json({
-      error:
-        "Please enter your working or final answer before checking working.",
+      error: "Please enter your working steps or final answer first.",
     });
   }
 
@@ -1016,84 +1093,86 @@ app.post("/api/check-working", async (req, res) => {
 
   const subject = SYLLABI[record.subject_code];
 
-  const systemPrompt = `You are a Senior Cambridge IGCSE ${subject.name} (${subject.code}) Extended Examiner marking a candidate's working and final answer against the official mark scheme.
+  const systemPrompt = `You are a strict yet fair Cambridge IGCSE ${subject.name} (${subject.code}) Extended senior examiner marking a student's working and final answer against an official mark scheme.
 
-EXAMINER MARKING RULES:
-1. Award Method marks (M1, M2...), Independent marks (B1, B2...), and Accuracy marks (A1, A2...) strictly according to Cambridge marking principles:
-   - Award M marks if the student shows a valid method/formula substitution even if an arithmetic slip occurs later (follow-through / ft where appropriate).
-   - A marks depend on the preceding M mark(s) being earned AND an accurate result (accept equivalent forms like 0.5 and 1/2, or 3 s.f. rounding).
-   - If the student gave no working or blank working, evaluate whatever is present in their final answer box against the mark scheme (note that in IGCSE, a correct final answer with no working usually scores full marks unless the question says "Show that", in which case working is mandatory).
-2. Point out the exact line or step where the student went wrong or lost marks.
-3. Wrap all math/chemical formulas/units in $...$. NEVER use \\[, \\], \\(, or \\) as delimiters.
-4. Return ONLY valid JSON matching this schema:
+RULES:
+1. Evaluate EVERY mark item in the provided mark scheme (total possible marks = ${record.marks}).
+2. Award a mark ("earned": true) ONLY when the student's working or final answer satisfies that criterion (or follows valid follow-through where Cambridge mark schemes allow FT).
+3. Be generous with equivalent mathematical/scientific notation and 3-sig-fig rounding where standard in IGCSE.
+4. "marks_awarded" MUST equal the exact count of items with "earned": true and MUST be between 0 and ${record.marks}.
+5. "is_fully_correct" is true ONLY when "marks_awarded" === ${record.marks}.
+6. Use $...$ for any LaTeX math, chemical formulas, or units. NEVER use \\[, \\], \\(, or \\) as delimiters.
+7. Return ONLY valid JSON matching this schema:
 {
-  "marks_awarded": 2,
+  "marks_awarded": 3,
   "total_marks": ${record.marks},
   "is_fully_correct": false,
+  "examiner_summary": "Overall examiner feedback on method, accuracy, and presentation.",
   "mark_breakdown": [
     {
       "code": "M1",
       "earned": true,
-      "criterion": "What the mark was for",
-      "comment": "Specific comment on the student's work for this mark"
+      "criterion": "Criterion from mark scheme",
+      "comment": "Specific feedback on whether and why the student earned or missed this mark"
     }
-  ],
-  "examiner_summary": "Concise, encouraging 2-3 sentence summary explaining exactly where marks were earned or lost."
+  ]
 }`;
 
   try {
-    const { data: parsed } = await generateStructuredJSON({
+    const { data: graded } = await generateStructuredJSON({
       systemPrompt,
       userPrompt: `Question (${record.marks} marks): ${record.question}
-Official Correct Answer: ${record.correct_answer}
+Official Final Answer: ${record.correct_answer}
+Official Model Solution: ${record.model_solution}
 Official Mark Scheme: ${JSON.stringify(record.mark_scheme)}
-Model Solution: ${record.model_solution}
 
 Student's Working:
-${studentWorking.trim() || "(No working provided)"}
+${studentWorking || "(No separate working steps provided)"}
 
 Student's Final Answer:
-${studentAnswer.trim() || "(No final answer provided)"}`,
+${studentAnswer || "(No separate final answer provided)"}`,
       temperature: 0,
     });
 
-    const marksAwarded = Math.min(
-      record.marks,
-      Math.max(0, Number(parsed.marks_awarded) || 0)
-    );
-    const isFullyCorrect = marksAwarded === record.marks;
+    const maxMarks = Number(record.marks);
+    const breakdown = Array.isArray(graded.mark_breakdown)
+      ? graded.mark_breakdown
+      : [];
+    const earnedCount = breakdown.length
+      ? breakdown.filter((item) => Boolean(item.earned)).length
+      : Number(graded.marks_awarded) || 0;
+    const marksAwarded = Math.min(maxMarks, Math.max(0, earnedCount));
+    const isFullyCorrect = marksAwarded === maxMarks;
 
-    const stats = await recordAttempt({
+    const updatedStats = await recordAttempt({
       questionId: record.id,
       subjectCode: record.subject_code,
       isCorrect: isFullyCorrect,
       marksEarned: marksAwarded,
-      marksPossible: record.marks,
+      marksPossible: maxMarks,
       studentAnswer,
       studentWorking,
     });
 
     res.json({
       marks_awarded: marksAwarded,
-      total_marks: record.marks,
+      total_marks: maxMarks,
       is_fully_correct: isFullyCorrect,
-      mark_breakdown: parsed.mark_breakdown,
-      examiner_summary: parsed.examiner_summary,
-      correct_answer: record.correct_answer,
+      examiner_summary: graded.examiner_summary,
+      mark_breakdown: breakdown,
       model_solution: record.model_solution,
-      stats,
+      correct_answer: record.correct_answer,
+      stats: updatedStats,
       sessions: await getSessionsWithScores(record.subject_code),
     });
   } catch (err) {
     console.error("Check working error:", err);
-    res.status(500).json({ error: "Failed to grade working. Please try again." });
+    res
+      .status(500)
+      .json({ error: "Failed to evaluate working with the mark scheme." });
   }
 });
 
-if (!process.env.VERCEL) {
-  app.listen(PORT, () => {
-    console.log(`IGCSE Practice server running on http://localhost:${PORT}`);
-  });
-}
-
-export default app;
+app.listen(PORT, () => {
+  console.log(`IGCSE Practice server running on http://localhost:${PORT}`);
+});
