@@ -172,6 +172,10 @@ export default function SavedPapersPage() {
         <div className="space-y-4">
           {papers.map((paper, idx) => {
             const isOpen = expandedPaperId === paper.id;
+            const sheetItems = Array.isArray(paper.answerSheet)
+              ? paper.answerSheet
+              : [];
+
             return (
               <div
                 key={paper.id}
@@ -191,7 +195,7 @@ export default function SavedPapersPage() {
                     <div>
                       <div className="text-sm sm:text-base font-bold text-slate-900">
                         {paper.topicName || "Mixed Questions"} •{" "}
-                        {paper.answerSheet?.length || 0} Questions
+                        {sheetItems.length} Questions
                       </div>
                       <div className="text-xs text-slate-500">
                         {paper.completedAtFormatted} • Difficulty:{" "}
@@ -235,129 +239,143 @@ export default function SavedPapersPage() {
 
                 {isOpen && (
                   <div className="p-5 sm:p-6 space-y-6">
-                    {(paper.answerSheet || []).map((item) => (
-                      <div
-                        key={item.questionId}
-                        className="rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 bg-white"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-                            {item.isFullyCorrect ? (
-                              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                            ) : (
-                              <XCircle className="w-5 h-5 text-rose-600" />
-                            )}
-                            <span>Question {item.questionNumber}</span>
+                    {sheetItems.map((item, itemIdx) => {
+                      const questionText =
+                        item.question ||
+                        paper.questions?.[itemIdx]?.question ||
+                        "(Question text unavailable)";
+
+                      return (
+                        <div
+                          key={item.questionId ?? itemIdx}
+                          className="rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 bg-white"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+                              {item.isFullyCorrect ? (
+                                <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                              ) : (
+                                <XCircle className="w-5 h-5 text-rose-600" />
+                              )}
+                              <span>
+                                Question {item.questionNumber || itemIdx + 1}
+                              </span>
+                            </div>
+                            <span
+                              className={`text-xs font-extrabold px-3 py-1 rounded-full ${
+                                item.isFullyCorrect
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-900"
+                              }`}
+                            >
+                              {item.marksAwarded} / {item.totalMarks} Marks
+                            </span>
                           </div>
-                          <span
-                            className={`text-xs font-extrabold px-3 py-1 rounded-full ${
-                              item.isFullyCorrect
-                                ? "bg-emerald-100 text-emerald-800"
-                                : "bg-amber-100 text-amber-900"
+
+                          <div className="rounded-xl bg-slate-50/90 border border-slate-200/90 p-4 space-y-1">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                              Question
+                            </div>
+                            <div className="text-sm sm:text-base text-slate-900 font-medium">
+                              <MathText text={questionText} />
+                              <span className="ml-2 font-bold text-slate-600">
+                                [{item.totalMarks}]
+                              </span>
+                            </div>
+                          </div>
+
+                          <div
+                            className={`rounded-xl p-3 border text-xs flex items-start gap-2 ${
+                              item.crossCheck?.consistent !== false
+                                ? "bg-emerald-50/60 border-emerald-200 text-emerald-900"
+                                : "bg-amber-50 border-amber-300 text-amber-950"
                             }`}
                           >
-                            {item.marksAwarded} / {item.totalMarks} Marks
-                          </span>
-                        </div>
-
-                        <div className="text-sm sm:text-base text-slate-900">
-                          <MathText text={item.question} />
-                          <span className="ml-2 font-bold text-slate-600">
-                            [{item.totalMarks}]
-                          </span>
-                        </div>
-
-                        <div
-                          className={`rounded-xl p-3 border text-xs flex items-start gap-2 ${
-                            item.crossCheck?.consistent !== false
-                              ? "bg-emerald-50/60 border-emerald-200 text-emerald-900"
-                              : "bg-amber-50 border-amber-300 text-amber-950"
-                          }`}
-                        >
-                          {item.crossCheck?.consistent !== false ? (
-                            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                          ) : (
-                            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                          )}
-                          <div>
-                            <span className="font-bold">Cross-Check: </span>
-                            <MathText
-                              text={
-                                item.crossCheck?.note ||
-                                "Verified consistent with question"
-                              }
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1">
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                              Your Answer
-                            </div>
-                            <div className="text-slate-900 font-medium whitespace-pre-line">
-                              {item.studentAnswer || "(No final answer entered)"}
-                            </div>
-                            {item.studentWorking && (
-                              <div className="pt-2 mt-2 border-t border-slate-200/80 text-xs text-slate-600 whitespace-pre-line font-mono">
-                                {item.studentWorking}
-                              </div>
+                            {item.crossCheck?.consistent !== false ? (
+                              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                            ) : (
+                              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                             )}
-                          </div>
-
-                          <div className="rounded-xl bg-indigo-50/50 border border-indigo-200/80 p-3.5 space-y-1.5">
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
-                              Answer & Model Solution
-                            </div>
-                            <div className="font-bold text-slate-900">
-                              <MathText text={item.verifiedAnswer} />
-                            </div>
-                            <div className="text-xs text-slate-700 pt-1">
-                              <MathText text={item.verifiedSolution} />
+                            <div>
+                              <span className="font-bold">Cross-Check: </span>
+                              <MathText
+                                text={
+                                  item.crossCheck?.note ||
+                                  "Verified consistent with question"
+                                }
+                              />
                             </div>
                           </div>
-                        </div>
 
-                        {Array.isArray(item.markBreakdown) &&
-                          item.markBreakdown.length > 0 && (
-                            <div className="space-y-1.5">
-                              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                                Mark-by-Mark Breakdown
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1">
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                Your Answer
                               </div>
+                              <div className="text-slate-900 font-medium whitespace-pre-line">
+                                {item.studentAnswer || "(No final answer entered)"}
+                              </div>
+                              {item.studentWorking && (
+                                <div className="pt-2 mt-2 border-t border-slate-200/80 text-xs text-slate-600 whitespace-pre-line font-mono">
+                                  {item.studentWorking}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="rounded-xl bg-indigo-50/50 border border-indigo-200/80 p-3.5 space-y-1.5">
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                                Answer & Model Solution
+                              </div>
+                              <div className="font-bold text-slate-900">
+                                <MathText text={item.verifiedAnswer} />
+                              </div>
+                              <div className="text-xs text-slate-700 pt-1">
+                                <MathText text={item.verifiedSolution} />
+                              </div>
+                            </div>
+                          </div>
+
+                          {Array.isArray(item.markBreakdown) &&
+                            item.markBreakdown.length > 0 && (
                               <div className="space-y-1.5">
-                                {item.markBreakdown.map((m, mIdx) => (
-                                  <div
-                                    key={mIdx}
-                                    className={`p-2.5 rounded-xl border flex items-start gap-2.5 text-xs ${
-                                      m.earned
-                                        ? "bg-emerald-50/50 border-emerald-200"
-                                        : "bg-rose-50/50 border-rose-200"
-                                    }`}
-                                  >
-                                    <span
-                                      className={`font-extrabold px-2 py-0.5 rounded-md shrink-0 ${
+                                <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                                  Mark-by-Mark Breakdown
+                                </div>
+                                <div className="space-y-1.5">
+                                  {item.markBreakdown.map((m, mIdx) => (
+                                    <div
+                                      key={mIdx}
+                                      className={`p-2.5 rounded-xl border flex items-start gap-2.5 text-xs ${
                                         m.earned
-                                          ? "bg-emerald-600 text-white"
-                                          : "bg-rose-600 text-white"
+                                          ? "bg-emerald-50/50 border-emerald-200"
+                                          : "bg-rose-50/50 border-rose-200"
                                       }`}
                                     >
-                                      {m.code} {m.earned ? "✓" : "✗"}
-                                    </span>
-                                    <div className="space-y-0.5">
-                                      <div className="font-semibold text-slate-900">
-                                        <MathText text={m.criterion} />
-                                      </div>
-                                      <div className="text-slate-600">
-                                        <MathText text={m.comment} />
+                                      <span
+                                        className={`font-extrabold px-2 py-0.5 rounded-md shrink-0 ${
+                                          m.earned
+                                            ? "bg-emerald-600 text-white"
+                                            : "bg-rose-600 text-white"
+                                        }`}
+                                      >
+                                        {m.code} {m.earned ? "✓" : "✗"}
+                                      </span>
+                                      <div className="space-y-0.5">
+                                        <div className="font-semibold text-slate-900">
+                                          <MathText text={m.criterion} />
+                                        </div>
+                                        <div className="text-xs text-slate-600">
+                                          <MathText text={m.comment} />
+                                        </div>
                                       </div>
                                     </div>
-                                  </div>
-                                ))}
+                                  ))}
+                                </div>
                               </div>
-                            </div>
-                          )}
-                      </div>
-                    ))}
+                            )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

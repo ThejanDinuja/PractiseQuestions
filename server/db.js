@@ -1,235 +1,119 @@
-import { createClient } from "@libsql/client";
-import path from "path";
-import { fileURLToPath } from "url";
+import crypto from "crypto";
+import { Pool } from "pg";
+import dotenv from "dotenv";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config();
 
-const databaseUrl =
-  process.env.TURSO_DATABASE_URL?.trim() ||
-  `file:${path.join(__dirname, "igcse.db")}`;
+if (!process.env.DATABASE_URL) {
+  console.error(
+    "FATAL: DATABASE_URL is not set. The app cannot persist data without a database. " +
+      "Set DATABASE_URL to a Postgres connection string in server/.env (locally) " +
+      "and in your deployment platform's environment variables (e.g. Vercel)."
+  );
+  process.exit(1);
+}
 
-const authToken = process.env.TURSO_AUTH_TOKEN?.trim() || undefined;
-
-const db = createClient({
-  url: databaseUrl,
-  ...(authToken ? { authToken } : {}),
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false },
 });
 
-let initialized = false;
+export function generateUniqueBatchId(subjectCode = "EXAM") {
+  const shortRand = crypto.randomBytes(4).toString("hex");
+  return `batch_${subjectCode}_${Date.now()}_${shortRand}`;
+}
 
-async function ensureInitialized() {
-  if (initialized) return;
-
-  await db.batch(
-    [
-      `CREATE TABLE IF NOT EXISTS study_sessions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        subject_code TEXT NOT NULL,
-        title TEXT,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )`,
-      `CREATE TABLE IF NOT EXISTS subject_stats (
-        subject_code TEXT PRIMARY KEY,
-        attempted INTEGER NOT NULL DEFAULT 0,
-        correct INTEGER NOT NULL DEFAULT 0,
-        marks_earned INTEGER NOT NULL DEFAULT 0,
-        marks_possible INTEGER NOT NULL DEFAULT 0,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )`,
-      `CREATE TABLE IF NOT EXISTS question_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        session_id INTEGER,
-        subject_code TEXT NOT NULL,
-        topic_id TEXT NOT NULL,
-        difficulty TEXT NOT NULL,
-        question_text TEXT NOT NULL,
-        marks INTEGER NOT NULL,
-        correct_answer TEXT NOT NULL,
-        model_solution TEXT NOT NULL,
-        mark_scheme TEXT NOT NULL,
-        student_answer TEXT DEFAULT '',
-        student_working TEXT DEFAULT '',
-        is_correct INTEGER DEFAULT NULL,
-        marks_earned INTEGER DEFAULT NULL,
-        answered INTEGER NOT NULL DEFAULT 0,
-        skipped INTEGER NOT NULL DEFAULT 0,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )`,
-      `CREATE INDEX IF NOT EXISTS idx_history_lookup
-       ON question_history (subject_code, topic_id, created_at DESC)`,
-      `CREATE INDEX IF NOT EXISTS idx_history_session
-       ON question_history (session_id, created_at DESC)`,
-      `INSERT OR IGNORE INTO subject_stats (subject_code, attempted, correct, marks_earned, marks_possible)
-       VALUES ('0580', 0, 0, 0, 0), ('0625', 0, 0, 0, 0), ('0620', 0, 0, 0, 0), ('0606', 0, 0, 0, 0), ('0610', 0, 0, 0, 0)`,
-    ],
-    "write"
-  );
-
-  // Safe migration if question_history already existed without `skipped`
-  try {
-    await db.execute(
-      "ALTER TABLE question_history ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0"
+export async function initDb() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS study_sessions (
+      id SERIAL PRIMARY KEY,
+      subject_code TEXT NOT NULL,
+      title TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
-  } catch {
-    // Column already exists
-  }
+  `);
 
-  initialized = true;
-}
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS generated_questions (
+      id SERIAL PRIMARY KEY,
+      session_id INTEGER,
+      batch_id TEXT,
+      question_number INTEGER,
+      subject_code TEXT NOT NULL,
+      topic_id TEXT NOT NULL,
+      difficulty TEXT NOT NULL,
+      question_text TEXT NOT NULL,
+      marks INTEGER NOT NULL DEFAULT 2,
+      correct_answer TEXT NOT NULL,
+      model_solution TEXT NOT NULL,
+      mark_scheme_json TEXT NOT NULL,
+      skipped BOOLEAN DEFAULT FALSE,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
 
-export async function getOrCreateActiveSession(subjectCode, title = null) {
-  await ensureInitialized();
-  const res = await db.execute({
-    sql: `SELECT * FROM study_sessions
-          WHERE subject_code = ?
-          ORDER BY id DESC LIMIT 1`,
-    args: [subjectCode],
-  });
+  await pool.query(`
+    ALTER TABLE generated_questions
+    ADD COLUMN IF NOT EXISTS batch_id TEXT;
+  `);
+  await pool.query(`
+    ALTER TABLE generated_questions
+    ADD COLUMN IF NOT EXISTS question_number INTEGER;
+  `);
 
-  if (res.rows[0]) return res.rows[0];
-  return createNewSession(subjectCode, title);
-}
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS exam_batch_answers (
+      id SERIAL PRIMARY KEY,
+      batch_id TEXT NOT NULL,
+      question_id INTEGER NOT NULL REFERENCES generated_questions(id) ON DELETE CASCADE,
+      question_number INTEGER NOT NULL,
+      subject_code TEXT NOT NULL,
+      student_answer TEXT DEFAULT '',
+      student_working TEXT DEFAULT '',
+      verified_answer TEXT NOT NULL,
+      verified_solution TEXT NOT NULL,
+      mark_breakdown_json TEXT NOT NULL,
+      cross_check_json TEXT NOT NULL,
+      examiner_comment TEXT DEFAULT '',
+      marks_awarded INTEGER NOT NULL DEFAULT 0,
+      total_marks INTEGER NOT NULL DEFAULT 0,
+      is_fully_correct BOOLEAN DEFAULT FALSE,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      UNIQUE (batch_id, question_id)
+    );
+  `);
 
-export async function createNewSession(subjectCode, title = null) {
-  await ensureInitialized();
-  const countRes = await db.execute({
-    sql: "SELECT COUNT(*) AS count FROM study_sessions WHERE subject_code = ?",
-    args: [subjectCode],
-  });
-  const nextNum = Number(countRes.rows[0]?.count || 0) + 1;
-  const sessionTitle = title?.trim() || `Session ${nextNum}`;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS question_attempts (
+      id SERIAL PRIMARY KEY,
+      question_id INTEGER NOT NULL,
+      subject_code TEXT NOT NULL,
+      is_correct BOOLEAN NOT NULL,
+      marks_earned INTEGER NOT NULL DEFAULT 0,
+      marks_possible INTEGER NOT NULL DEFAULT 0,
+      student_answer TEXT,
+      student_working TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
 
-  const info = await db.execute({
-    sql: "INSERT INTO study_sessions (subject_code, title) VALUES (?, ?)",
-    args: [subjectCode, sessionTitle],
-  });
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS subject_stats (
+      subject_code TEXT PRIMARY KEY,
+      attempted INTEGER NOT NULL DEFAULT 0,
+      correct INTEGER NOT NULL DEFAULT 0,
+      marks_earned INTEGER NOT NULL DEFAULT 0,
+      marks_possible INTEGER NOT NULL DEFAULT 0
+    );
+  `);
 
-  const created = await db.execute({
-    sql: "SELECT * FROM study_sessions WHERE id = ?",
-    args: [Number(info.lastInsertRowid)],
-  });
-
-  return created.rows[0];
-}
-
-export async function getSessionsWithScores(subjectCode) {
-  await ensureInitialized();
-  const res = await db.execute({
-    sql: `SELECT
-            s.id,
-            s.subject_code,
-            s.title,
-            s.created_at,
-            COUNT(q.id) AS total_generated,
-            COALESCE(SUM(CASE WHEN q.answered = 1 THEN 1 ELSE 0 END), 0) AS attempted,
-            COALESCE(SUM(CASE WHEN q.answered = 1 AND q.is_correct = 1 THEN 1 ELSE 0 END), 0) AS correct,
-            COALESCE(SUM(CASE WHEN q.answered = 1 THEN COALESCE(q.marks_earned, 0) ELSE 0 END), 0) AS marks_earned,
-            COALESCE(SUM(CASE WHEN q.answered = 1 THEN q.marks ELSE 0 END), 0) AS marks_possible
-          FROM study_sessions s
-          LEFT JOIN question_history q ON q.session_id = s.id
-          WHERE s.subject_code = ?
-          GROUP BY s.id, s.subject_code, s.title, s.created_at
-          ORDER BY s.id DESC`,
-    args: [subjectCode],
-  });
-
-  return res.rows.map((row) => ({
-    ...row,
-    total_generated: Number(row.total_generated || 0),
-    attempted: Number(row.attempted || 0),
-    correct: Number(row.correct || 0),
-    marks_earned: Number(row.marks_earned || 0),
-    marks_possible: Number(row.marks_possible || 0),
-  }));
-}
-
-export async function getSessionQuestions(sessionId) {
-  await ensureInitialized();
-  const res = await db.execute({
-    sql: `SELECT * FROM question_history
-          WHERE session_id = ?
-          ORDER BY id DESC`,
-    args: [sessionId],
-  });
-
-  return res.rows.map((row) => ({
-    ...row,
-    mark_scheme: JSON.parse(row.mark_scheme || "[]"),
-  }));
-}
-
-export async function getAllStats() {
-  await ensureInitialized();
-  const res = await db.execute("SELECT * FROM subject_stats");
-  return res.rows.reduce((acc, row) => {
-    acc[row.subject_code] = row;
-    return acc;
-  }, {});
-}
-
-export async function getRecentQuestions(subjectCode, topicId, limit = 25) {
-  await ensureInitialized();
-  const res = await db.execute({
-    sql: `SELECT question_text FROM question_history
-          WHERE subject_code = ? AND topic_id = ?
-          ORDER BY created_at DESC LIMIT ?`,
-    args: [subjectCode, topicId, limit],
-  });
-  return res.rows.map((r) => r.question_text);
-}
-
-export async function getSavedUnansweredQuestion({
-  subjectCode,
-  topicId,
-  difficulty,
-  sessionId = null,
-}) {
-  await ensureInitialized();
-  const sql = sessionId
-    ? `SELECT * FROM question_history
-       WHERE subject_code = ? AND topic_id = ? AND difficulty = ? AND session_id = ?
-         AND answered = 0 AND skipped = 0
-       ORDER BY id DESC LIMIT 1`
-    : `SELECT * FROM question_history
-       WHERE subject_code = ? AND topic_id = ? AND difficulty = ?
-         AND answered = 0 AND skipped = 0
-       ORDER BY id DESC LIMIT 1`;
-
-  const args = sessionId
-    ? [subjectCode, topicId, difficulty, Number(sessionId)]
-    : [subjectCode, topicId, difficulty];
-
-  const res = await db.execute({ sql, args });
-  return res.rows[0] || null;
-}
-
-export async function markQuestionSkipped({
-  questionId = null,
-  subjectCode,
-  topicId,
-  difficulty,
-}) {
-  await ensureInitialized();
-  if (questionId) {
-    await db.execute({
-      sql: `UPDATE question_history
-            SET skipped = 1
-            WHERE id = ? AND answered = 0`,
-      args: [Number(questionId)],
-    });
-    return;
-  }
-
-  await db.execute({
-    sql: `UPDATE question_history
-          SET skipped = 1
-          WHERE subject_code = ? AND topic_id = ? AND difficulty = ? AND answered = 0`,
-    args: [subjectCode, topicId, difficulty],
-  });
+  console.log("Database tables verified/created.");
 }
 
 export async function saveGeneratedQuestion({
-  sessionId,
+  sessionId = null,
+  batchId = null,
+  questionNumber = null,
   subjectCode,
   topicId,
   difficulty,
@@ -239,13 +123,28 @@ export async function saveGeneratedQuestion({
   model_solution,
   mark_scheme,
 }) {
-  await ensureInitialized();
-  const info = await db.execute({
-    sql: `INSERT INTO question_history
-          (session_id, subject_code, topic_id, difficulty, question_text, marks, correct_answer, model_solution, mark_scheme)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    args: [
+  const markSchemeJson = JSON.stringify(mark_scheme || []);
+
+  const res = await pool.query(
+    `INSERT INTO generated_questions (
+      session_id,
+      batch_id,
+      question_number,
+      subject_code,
+      topic_id,
+      difficulty,
+      question_text,
+      marks,
+      correct_answer,
+      model_solution,
+      mark_scheme_json
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    RETURNING id`,
+    [
       sessionId,
+      batchId,
+      questionNumber,
       subjectCode,
       topicId,
       difficulty,
@@ -253,27 +152,267 @@ export async function saveGeneratedQuestion({
       marks,
       correct_answer,
       model_solution,
-      JSON.stringify(mark_scheme),
-    ],
-  });
-  return Number(info.lastInsertRowid);
+      markSchemeJson,
+    ]
+  );
+
+  return res.rows[0].id;
+}
+
+export async function saveBatchAnswerRecord({
+  batchId,
+  questionId,
+  questionNumber,
+  subjectCode,
+  studentAnswer = "",
+  studentWorking = "",
+  verifiedAnswer,
+  verifiedSolution,
+  markBreakdown = [],
+  crossCheck = { consistent: true, note: "Verified consistent with question" },
+  examinerComment = "",
+  marksAwarded = 0,
+  totalMarks = 0,
+  isFullyCorrect = false,
+}) {
+  if (!batchId || !questionId) return null;
+
+  const res = await pool.query(
+    `INSERT INTO exam_batch_answers (
+      batch_id,
+      question_id,
+      question_number,
+      subject_code,
+      student_answer,
+      student_working,
+      verified_answer,
+      verified_solution,
+      mark_breakdown_json,
+      cross_check_json,
+      examiner_comment,
+      marks_awarded,
+      total_marks,
+      is_fully_correct
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+    ON CONFLICT (batch_id, question_id)
+    DO UPDATE SET
+      question_number = EXCLUDED.question_number,
+      student_answer = EXCLUDED.student_answer,
+      student_working = EXCLUDED.student_working,
+      verified_answer = EXCLUDED.verified_answer,
+      verified_solution = EXCLUDED.verified_solution,
+      mark_breakdown_json = EXCLUDED.mark_breakdown_json,
+      cross_check_json = EXCLUDED.cross_check_json,
+      examiner_comment = EXCLUDED.examiner_comment,
+      marks_awarded = EXCLUDED.marks_awarded,
+      total_marks = EXCLUDED.total_marks,
+      is_fully_correct = EXCLUDED.is_fully_correct,
+      created_at = NOW()
+    RETURNING *`,
+    [
+      batchId,
+      questionId,
+      questionNumber,
+      subjectCode,
+      studentAnswer,
+      studentWorking,
+      verifiedAnswer,
+      verifiedSolution,
+      JSON.stringify(markBreakdown),
+      JSON.stringify(crossCheck),
+      examinerComment,
+      marksAwarded,
+      totalMarks,
+      isFullyCorrect,
+    ]
+  );
+
+  return res.rows[0];
+}
+
+export async function getSavedBatchPapers(subjectCode) {
+  const qRes = await pool.query(
+    `SELECT *
+     FROM generated_questions
+     WHERE subject_code = $1 AND batch_id IS NOT NULL
+     ORDER BY created_at DESC, COALESCE(question_number, id) ASC`,
+    [subjectCode]
+  );
+
+  const aRes = await pool.query(
+    `SELECT *
+     FROM exam_batch_answers
+     WHERE subject_code = $1
+     ORDER BY question_number ASC, id ASC`,
+    [subjectCode]
+  );
+
+  const answerByKey = new Map();
+  for (const row of aRes.rows) {
+    answerByKey.set(`${row.batch_id}:${row.question_id}`, row);
+  }
+
+  const batchMap = new Map();
+  for (const q of qRes.rows) {
+    if (!batchMap.has(q.batch_id)) {
+      batchMap.set(q.batch_id, {
+        id: q.batch_id,
+        batchId: q.batch_id,
+        subjectCode: q.subject_code,
+        topicId: q.topic_id,
+        difficulty: q.difficulty,
+        createdAt: q.created_at,
+        questions: [],
+        answerSheet: [],
+      });
+    }
+
+    const qNum = q.question_number || batchMap.get(q.batch_id).questions.length + 1;
+    const savedAns = answerByKey.get(`${q.batch_id}:${q.id}`);
+
+    batchMap.get(q.batch_id).questions.push({
+      id: q.id,
+      batchId: q.batch_id,
+      questionNumber: qNum,
+      question: q.question_text,
+      marks: Number(q.marks),
+    });
+
+    if (savedAns) {
+      let markBreakdown = [];
+      let crossCheck = {
+        consistent: true,
+        note: "Verified consistent with question",
+      };
+      try {
+        markBreakdown = JSON.parse(savedAns.mark_breakdown_json || "[]");
+      } catch {}
+      try {
+        crossCheck = JSON.parse(savedAns.cross_check_json || "{}");
+      } catch {}
+
+      batchMap.get(q.batch_id).answerSheet.push({
+        batchId: q.batch_id,
+        questionNumber: savedAns.question_number || qNum,
+        questionId: q.id,
+        topicId: q.topic_id,
+        question: q.question_text,
+        studentAnswer: savedAns.student_answer || "",
+        studentWorking: savedAns.student_working || "",
+        marksAwarded: Number(savedAns.marks_awarded || 0),
+        totalMarks: Number(savedAns.total_marks || q.marks || 0),
+        isFullyCorrect: Boolean(savedAns.is_fully_correct),
+        verifiedAnswer: savedAns.verified_answer || q.correct_answer,
+        verifiedSolution: savedAns.verified_solution || q.model_solution,
+        crossCheck,
+        markBreakdown,
+        examinerComment: savedAns.examiner_comment || "",
+      });
+    }
+  }
+
+  return Array.from(batchMap.values())
+    .filter((b) => b.answerSheet.length > 0)
+    .map((b) => {
+      const totalEarned = b.answerSheet.reduce(
+        (s, x) => s + Number(x.marksAwarded || 0),
+        0
+      );
+      const totalPossible = b.answerSheet.reduce(
+        (s, x) => s + Number(x.totalMarks || 0),
+        0
+      );
+      return {
+        ...b,
+        totalEarned,
+        totalPossible,
+        percentage:
+          totalPossible > 0
+            ? Math.round((totalEarned / totalPossible) * 100)
+            : 0,
+        completedAtFormatted: b.createdAt
+          ? new Date(b.createdAt).toLocaleString()
+          : "",
+      };
+    });
 }
 
 export async function getQuestionById(id) {
-  await ensureInitialized();
-  const res = await db.execute({
-    sql: "SELECT * FROM question_history WHERE id = ?",
-    args: [id],
-  });
+  const res = await pool.query(
+    `SELECT * FROM generated_questions WHERE id = $1`,
+    [id]
+  );
   const row = res.rows[0];
   if (!row) return null;
+  let parsedScheme = [];
+  try {
+    parsedScheme = JSON.parse(row.mark_scheme_json || "[]");
+  } catch {
+    parsedScheme = [];
+  }
   return {
     ...row,
-    mark_scheme:
-      JSON.stringify(row.mark_scheme || "[]") === '""'
-        ? []
-        : JSON.parse(row.mark_scheme || "[]"),
+    mark_scheme: parsedScheme,
   };
+}
+
+export async function getRecentQuestions(subjectCode, topicId, limit = 20) {
+  const res = await pool.query(
+    `SELECT question_text
+     FROM generated_questions
+     WHERE subject_code = $1 AND topic_id = $2
+     ORDER BY created_at DESC, id DESC
+     LIMIT $3`,
+    [subjectCode, topicId, limit]
+  );
+  return res.rows.map((r) => r.question_text);
+}
+
+export async function getSavedUnansweredQuestion({
+  subjectCode,
+  topicId,
+  difficulty,
+  sessionId,
+}) {
+  const res = await pool.query(
+    `SELECT g.*
+     FROM generated_questions g
+     WHERE g.subject_code = $1
+       AND g.topic_id = $2
+       AND g.difficulty = $3
+       AND g.session_id = $4
+       AND g.batch_id IS NULL
+       AND g.skipped = FALSE
+       AND NOT EXISTS (
+         SELECT 1 FROM question_attempts qa WHERE qa.question_id = g.id
+       )
+     ORDER BY g.id DESC
+     LIMIT 1`,
+    [subjectCode, topicId, difficulty, sessionId]
+  );
+  return res.rows[0] || null;
+}
+
+export async function markQuestionSkipped({
+  questionId,
+  subjectCode,
+  topicId,
+  difficulty,
+}) {
+  if (questionId) {
+    await pool.query(
+      `UPDATE generated_questions SET skipped = TRUE WHERE id = $1`,
+      [questionId]
+    );
+  } else {
+    await pool.query(
+      `UPDATE generated_questions
+       SET skipped = TRUE
+       WHERE subject_code = $1 AND topic_id = $2 AND difficulty = $3 AND skipped = FALSE`,
+      [subjectCode, topicId, difficulty]
+    );
+  }
 }
 
 export async function recordAttempt({
@@ -285,77 +424,102 @@ export async function recordAttempt({
   studentAnswer = "",
   studentWorking = "",
 }) {
-  await ensureInitialized();
-  const qRes = await db.execute({
-    sql: "SELECT answered FROM question_history WHERE id = ?",
-    args: [questionId],
-  });
-  const q = qRes.rows[0];
+  await pool.query(
+    `INSERT INTO question_attempts (
+      question_id, subject_code, is_correct, marks_earned, marks_possible, student_answer, student_working
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      questionId,
+      subjectCode,
+      Boolean(isCorrect),
+      Number(marksEarned) || 0,
+      Number(marksPossible) || 0,
+      studentAnswer,
+      studentWorking,
+    ]
+  );
 
-  if (q && Number(q.answered) === 1) {
-    await db.execute({
-      sql: `UPDATE question_history
-            SET student_answer = CASE WHEN ? != '' THEN ? ELSE student_answer END,
-                student_working = CASE WHEN ? != '' THEN ? ELSE student_working END
-            WHERE id = ?`,
-      args: [
-        studentAnswer,
-        studentAnswer,
-        studentWorking,
-        studentWorking,
-        questionId,
-      ],
-    });
-    return getAllStats();
-  }
-
-  const tx = await db.transaction("write");
-  try {
-    await tx.execute({
-      sql: `UPDATE question_history
-            SET answered = 1,
-                skipped = 0,
-                is_correct = ?,
-                marks_earned = ?,
-                student_answer = ?,
-                student_working = ?
-            WHERE id = ?`,
-      args: [
-        isCorrect ? 1 : 0,
-        marksEarned,
-        studentAnswer,
-        studentWorking,
-        questionId,
-      ],
-    });
-
-    await tx.execute({
-      sql: `UPDATE subject_stats
-            SET attempted = attempted + 1,
-                correct = correct + ?,
-                marks_earned = marks_earned + ?,
-                marks_possible = marks_possible + ?,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE subject_code = ?`,
-      args: [isCorrect ? 1 : 0, marksEarned, marksPossible, subjectCode],
-    });
-
-    await tx.commit();
-  } catch (err) {
-    await tx.rollback();
-    throw err;
-  }
+  await pool.query(
+    `INSERT INTO subject_stats (subject_code, attempted, correct, marks_earned, marks_possible)
+     VALUES ($1, 1, $2, $3, $4)
+     ON CONFLICT (subject_code)
+     DO UPDATE SET
+       attempted = subject_stats.attempted + 1,
+       correct = subject_stats.correct + EXCLUDED.correct,
+       marks_earned = subject_stats.marks_earned + EXCLUDED.marks_earned,
+       marks_possible = subject_stats.marks_possible + EXCLUDED.marks_possible`,
+    [
+      subjectCode,
+      isCorrect ? 1 : 0,
+      Number(marksEarned) || 0,
+      Number(marksPossible) || 0,
+    ]
+  );
 
   return getAllStats();
 }
 
+export async function getAllStats() {
+  const res = await pool.query(`SELECT * FROM subject_stats`);
+  const map = {};
+  for (const row of res.rows) {
+    map[row.subject_code] = {
+      attempted: Number(row.attempted || 0),
+      correct: Number(row.correct || 0),
+      marks_earned: Number(row.marks_earned || 0),
+      marks_possible: Number(row.marks_possible || 0),
+    };
+  }
+  return map;
+}
+
 export async function resetSubjectStats(subjectCode) {
-  await ensureInitialized();
-  await db.execute({
-    sql: `UPDATE subject_stats
-          SET attempted = 0, correct = 0, marks_earned = 0, marks_possible = 0, updated_at = CURRENT_TIMESTAMP
-          WHERE subject_code = ?`,
-    args: [subjectCode],
-  });
+  await pool.query(
+    `DELETE FROM subject_stats WHERE subject_code = $1`,
+    [subjectCode]
+  );
   return getAllStats();
+}
+
+export async function getOrCreateActiveSession(subjectCode) {
+  const existing = await pool.query(
+    `SELECT * FROM study_sessions WHERE subject_code = $1 ORDER BY id DESC LIMIT 1`,
+    [subjectCode]
+  );
+  if (existing.rows[0]) return existing.rows[0];
+  return createNewSession(subjectCode);
+}
+
+export async function createNewSession(subjectCode, title = null) {
+  const res = await pool.query(
+    `INSERT INTO study_sessions (subject_code, title) VALUES ($1, $2) RETURNING *`,
+    [subjectCode, title || `Session ${new Date().toLocaleDateString()}`]
+  );
+  return res.rows[0];
+}
+
+export async function getSessionsWithScores(subjectCode) {
+  const res = await pool.query(
+    `SELECT
+       s.*,
+       COALESCE(SUM(qa.marks_earned), 0)::int AS marks_earned,
+       COALESCE(SUM(qa.marks_possible), 0)::int AS marks_possible
+     FROM study_sessions s
+     LEFT JOIN generated_questions g ON g.session_id = s.id
+     LEFT JOIN question_attempts qa ON qa.question_id = g.id
+     WHERE s.subject_code = $1
+     GROUP BY s.id
+     ORDER BY s.id DESC`,
+    [subjectCode]
+  );
+  return res.rows;
+}
+
+export async function getSessionQuestions(sessionId) {
+  const res = await pool.query(
+    `SELECT * FROM generated_questions WHERE session_id = $1 ORDER BY id ASC`,
+    [sessionId]
+  );
+  return res.rows;
 }

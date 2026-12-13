@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import { SYLLABI } from "./syllabus.js";
 import { generateStructuredJSON } from "./ai.js";
 import {
+  initDb,
   getAllStats,
   getRecentQuestions,
   getSavedUnansweredQuestion,
@@ -16,6 +17,9 @@ import {
   createNewSession,
   getSessionsWithScores,
   getSessionQuestions,
+  generateUniqueBatchId,
+  saveBatchAnswerRecord,
+  getSavedBatchPapers,
 } from "./db.js";
 
 dotenv.config();
@@ -557,7 +561,22 @@ ${slotPlan}
   return { questions: list.slice(0, count), provider };
 }
 
-// POST /api/exam/generate - Generate 1-20 exam questions; answers stay stored in DB but hidden until End Paper
+// GET /api/exam/batches?subjectCode=0580 - Retrieve saved batch exam papers & answers from DB
+app.get("/api/exam/batches", async (req, res) => {
+  const { subjectCode } = req.query;
+  if (!SYLLABI[subjectCode]) {
+    return res.status(400).json({ error: "Invalid subject code." });
+  }
+  try {
+    const batches = await getSavedBatchPapers(subjectCode);
+    res.json({ batches });
+  } catch (err) {
+    console.error("Get saved batches error:", err);
+    res.status(500).json({ error: "Failed to load saved batch exam papers." });
+  }
+});
+
+// POST /api/exam/generate - Save every generated question immediately with unique batchId & questionNumber
 app.post("/api/exam/generate", async (req, res) => {
   const {
     subjectCode,
@@ -595,6 +614,9 @@ app.post("/api/exam/generate", async (req, res) => {
     ? { id: Number(sessionId) }
     : await getOrCreateActiveSession(subjectCode);
 
+  const batchId = generateUniqueBatchId(subjectCode);
+  const savedPaperQuestions = [];
+
   try {
     const recentDbQuestions = await getRecentQuestions(
       subjectCode,
@@ -602,7 +624,6 @@ app.post("/api/exam/generate", async (req, res) => {
       20
     );
     const avoidPool = [...recentDbQuestions];
-    const savedPaperQuestions = [];
     let lastProvider = null;
 
     let remaining = totalRequested;
@@ -623,6 +644,7 @@ app.post("/api/exam/generate", async (req, res) => {
         if (!draft?.question || !draft?.correct_answer) continue;
         if (isTooSimilarToPool(draft.question, avoidPool)) continue;
 
+        const questionNumber = savedPaperQuestions.length + 1;
         const marks = Math.min(6, Math.max(1, Number(draft.marks) || 2));
         const markScheme =
           Array.isArray(draft.mark_scheme) && draft.mark_scheme.length > 0
@@ -635,6 +657,8 @@ app.post("/api/exam/generate", async (req, res) => {
         const qTopicId = isMixedAllTopics ? "mixed-questions" : topic.id;
         const questionId = await saveGeneratedQuestion({
           sessionId: activeSession.id,
+          batchId,
+          questionNumber,
           subjectCode,
           topicId: qTopicId,
           difficulty,
@@ -651,7 +675,8 @@ app.post("/api/exam/generate", async (req, res) => {
         // Intentionally omit correct_answer, model_solution, and mark_scheme until End Paper
         savedPaperQuestions.push({
           id: questionId,
-          questionNumber: savedPaperQuestions.length + 1,
+          batchId,
+          questionNumber,
           topicLabel: draft.topic_label || topic.name,
           question: draft.question,
           marks,
@@ -676,7 +701,8 @@ app.post("/api/exam/generate", async (req, res) => {
     );
 
     res.json({
-      paperId: `paper_${activeSession.id}_${Date.now()}`,
+      paperId: batchId,
+      batchId,
       sessionId: activeSession.id,
       subjectCode,
       topicId: isMixedAllTopics ? "mixed-questions" : topic.id,
@@ -691,14 +717,27 @@ app.post("/api/exam/generate", async (req, res) => {
     console.error("Exam paper generate error:", err);
     res.status(500).json({
       error:
-        "Failed to generate batch exam paper. Check API keys, quotas, or try a smaller question count.",
+        savedPaperQuestions.length > 0
+          ? `Saved ${savedPaperQuestions.length} questions under batch ${batchId} before encountering an error.`
+          : "Failed to generate batch exam paper. Check API keys, quotas, or try a smaller question count.",
+      batchId,
+      partialQuestions: savedPaperQuestions,
     });
   }
 });
 
-// POST /api/exam/submit - End paper, cross-check answers against questions, and grade mark-by-mark
+// POST /api/exam/submit - End paper, cross-check answers against questions, and persist answers by batchId + questionId + questionNumber
 app.post("/api/exam/submit", async (req, res) => {
-  const { subjectCode, submissions = [] } = req.body;
+  const { subjectCode, batchId: incomingBatchId = null, submissions = [] } = req.body;
+
+  console.log("Exam submit received:", {
+    subjectCode,
+    batchId: incomingBatchId,
+    submissionCount: Array.isArray(submissions) ? submissions.length : 0,
+    questionIds: Array.isArray(submissions)
+      ? submissions.map((s) => s.questionId)
+      : [],
+  });
 
   const subject = SYLLABI[subjectCode];
   if (!subject) {
@@ -711,22 +750,59 @@ app.post("/api/exam/submit", async (req, res) => {
 
   try {
     const itemsToGrade = [];
-    for (const sub of submissions) {
+    const skippedSubmissions = [];
+
+    for (let idx = 0; idx < submissions.length; idx++) {
+      const sub = submissions[idx];
       const qId = Number(sub.questionId);
-      if (!Number.isInteger(qId) || qId <= 0) continue;
+
+      if (!Number.isInteger(qId) || qId <= 0) {
+        skippedSubmissions.push({
+          index: idx,
+          rawQuestionId: sub.questionId,
+          reason: "questionId is not a positive integer",
+        });
+        continue;
+      }
+
       const record = await getQuestionById(qId);
-      if (!record) continue;
+      if (!record) {
+        skippedSubmissions.push({
+          index: idx,
+          questionId: qId,
+          reason: "getQuestionById returned no matching row",
+        });
+        continue;
+      }
+
       itemsToGrade.push({
         record,
+        batchId:
+          sub.batchId ||
+          record.batch_id ||
+          incomingBatchId ||
+          `batch_${subjectCode}_${record.id}`,
+        questionNumber:
+          Number(sub.questionNumber) ||
+          Number(record.question_number) ||
+          idx + 1,
         studentAnswer: String(sub.studentAnswer || "").trim(),
         studentWorking: String(sub.studentWorking || "").trim(),
       });
     }
 
+    if (skippedSubmissions.length > 0) {
+      console.warn("Exam submit: skipped submissions", skippedSubmissions);
+    }
+
     if (itemsToGrade.length === 0) {
-      return res
-        .status(404)
-        .json({ error: "No matching saved questions found for this paper." });
+      return res.status(404).json({
+        error: "No matching saved questions found for this paper.",
+        debug: {
+          submissionCount: submissions.length,
+          skippedSubmissions,
+        },
+      });
     }
 
     const markingSystemPrompt = `You are a Senior Cambridge IGCSE ${subject.name} (${subject.code}) Extended Examiner and Chief Moderator.
@@ -762,19 +838,22 @@ For EACH question in the paper, you must:
   ]
 }`;
 
-    const payloadForAi = itemsToGrade.map(({ record, studentAnswer, studentWorking }, idx) => ({
-      index: idx + 1,
-      question_id: record.id,
-      topic_id: record.topic_id,
-      difficulty: record.difficulty,
-      question: record.question,
-      total_marks: Number(record.marks),
-      official_correct_answer: record.correct_answer,
-      official_model_solution: record.model_solution,
-      official_mark_scheme: record.mark_scheme,
-      student_answer: studentAnswer || "(Blank)",
-      student_working: studentWorking || "(Blank)",
-    }));
+    const payloadForAi = itemsToGrade.map(
+      ({ record, batchId, questionNumber, studentAnswer, studentWorking }) => ({
+        batch_id: batchId,
+        question_number: questionNumber,
+        question_id: record.id,
+        topic_id: record.topic_id,
+        difficulty: record.difficulty,
+        question: record.question,
+        total_marks: Number(record.marks),
+        official_correct_answer: record.correct_answer,
+        official_model_solution: record.model_solution,
+        official_mark_scheme: record.mark_scheme,
+        student_answer: studentAnswer || "(Blank)",
+        student_working: studentWorking || "(Blank)",
+      })
+    );
 
     const { data: gradedData } = await generateStructuredJSON({
       systemPrompt: markingSystemPrompt,
@@ -793,9 +872,16 @@ For EACH question in the paper, you must:
     let totalEarned = 0;
     let totalPossible = 0;
     const answerSheet = [];
+    const resolvedBatchId = itemsToGrade[0]?.batchId || incomingBatchId || null;
 
     for (let i = 0; i < itemsToGrade.length; i++) {
-      const { record, studentAnswer, studentWorking } = itemsToGrade[i];
+      const {
+        record,
+        batchId,
+        questionNumber,
+        studentAnswer,
+        studentWorking,
+      } = itemsToGrade[i];
       const maxMarks = Number(record.marks);
       const g = aiMap.get(Number(record.id)) || {};
 
@@ -831,8 +917,38 @@ For EACH question in the paper, you must:
                   : "Criterion not met.",
             }));
 
+      const verifiedAnswer = g.verified_answer || record.correct_answer;
+      const verifiedSolution = g.verified_solution || record.model_solution;
+      const crossCheck = g.cross_check || {
+        consistent: true,
+        note: "Verified consistent with question",
+      };
+      const examinerComment =
+        g.examiner_comment ||
+        (isFullyCorrect
+          ? "Full marks earned."
+          : "Review the mark scheme breakdown above.");
+
+      await saveBatchAnswerRecord({
+        batchId,
+        questionId: record.id,
+        questionNumber,
+        subjectCode: record.subject_code,
+        studentAnswer,
+        studentWorking,
+        verifiedAnswer,
+        verifiedSolution,
+        markBreakdown: breakdown,
+        crossCheck,
+        examinerComment,
+        marksAwarded,
+        totalMarks: maxMarks,
+        isFullyCorrect,
+      });
+
       answerSheet.push({
-        questionNumber: i + 1,
+        batchId,
+        questionNumber,
         questionId: record.id,
         topicId: record.topic_id,
         question: record.question,
@@ -841,22 +957,16 @@ For EACH question in the paper, you must:
         marksAwarded,
         totalMarks: maxMarks,
         isFullyCorrect,
-        verifiedAnswer: g.verified_answer || record.correct_answer,
-        verifiedSolution: g.verified_solution || record.model_solution,
-        crossCheck: g.cross_check || {
-          consistent: true,
-          note: "Verified consistent with question",
-        },
+        verifiedAnswer,
+        verifiedSolution,
+        crossCheck,
         markBreakdown: breakdown,
-        examinerComment:
-          g.examiner_comment ||
-          (isFullyCorrect
-            ? "Full marks earned."
-            : "Review the mark scheme breakdown above."),
+        examinerComment,
       });
     }
 
     res.json({
+      batchId: resolvedBatchId,
       totalEarned,
       totalPossible,
       percentage:
@@ -959,7 +1069,7 @@ RULES:
 1. Compare the student's final answer against the official correct answer and mark scheme.
 2. Accept mathematically and scientifically equivalent forms unless the question specifically demanded a particular form (e.g., accept 0.5, 1/2, 50%; accept 2.50 or 2.5; accept equivalent algebraic forms; accept standard rounding to 3 significant figures for non-exact IGCSE answers; accept reasonable unit notation like m/s or m s^-1).
 3. Provide a concise 1-2 sentence assessment of the final answer in "feedback".
-4. In "step_marks", map each mark in the mark scheme (${record.marks} marks total) to a clear working step and its mark code (M1, M2, A1, A2, B1, etc.) so the student sees how marks are allocated per step.
+4. In "step_marks", map each mark in the mark scheme (${record.marks} marks total) to a clear working step and its mark code (M1, M2, A1, A2, B1, B2, etc.) so the student sees how marks are allocated per step.
 5. Use $...$ for any LaTeX math, chemical formulas, or units. NEVER use \\[, \\], \\(, or \\) as delimiters.
 6. Return ONLY valid JSON matching this schema:
 {
@@ -1173,6 +1283,17 @@ ${studentAnswer || "(No separate final answer provided)"}`,
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`IGCSE Practice server running on http://localhost:${PORT}`);
-});
+async function startServer() {
+  try {
+    await initDb();
+  } catch (err) {
+    console.error("FATAL: Failed to initialize database tables:", err.message);
+    process.exit(1);
+  }
+
+  app.listen(PORT, () => {
+    console.log(`IGCSE Practice server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();
