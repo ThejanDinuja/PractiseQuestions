@@ -112,18 +112,25 @@ export default function BatchExamPage({
   const [answerSheetResult, setAnswerSheetResult] = useState(null);
 
   const abortControllerRef = useRef(null);
+  const userStoppedRef = useRef(false);
+  const requestSeqRef = useRef(0);
 
   const stopGenerating = useCallback(() => {
+    userStoppedRef.current = true;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
     setLoadingPaper(false);
+    setError("Generation stopped.");
   }, []);
 
   const generatePaper = useCallback(
     async (targetCount, targetTopicId, targetDiff) => {
       if (!subject) return;
+
+      const reqId = ++requestSeqRef.current;
+      userStoppedRef.current = false;
 
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
@@ -158,7 +165,9 @@ export default function BatchExamPage({
           "Failed to generate exam paper."
         );
 
-        if (controller.signal.aborted) return;
+        if (reqId !== requestSeqRef.current || controller.signal.aborted) {
+          return;
+        }
 
         setPaperData(data);
         const initialMap = {};
@@ -170,28 +179,35 @@ export default function BatchExamPage({
           onSessionsUpdate(data.sessions);
         }
       } catch (err) {
+        if (reqId !== requestSeqRef.current) return;
         if (err?.name === "AbortError") {
-          setError("Generation stopped.");
-        } else {
-          setError(err.message);
+          if (userStoppedRef.current) {
+            setError("Generation stopped.");
+          }
+          return;
         }
+        setError(err.message);
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
         }
-        setLoadingPaper(false);
+        if (reqId === requestSeqRef.current) {
+          setLoadingPaper(false);
+        }
       }
     },
     [subject, activeSessionId, onSessionsUpdate]
   );
 
   useEffect(() => {
-    if (subject) {
-      generatePaper(countInput, topicId, paperDifficulty);
-    }
+    if (!subject) return;
+    generatePaper(countInput, topicId, paperDifficulty);
+
     return () => {
+      requestSeqRef.current += 1;
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
+        abortControllerRef.current = null;
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -242,7 +258,6 @@ export default function BatchExamPage({
         "Failed to grade exam paper."
       );
 
-      // Ensure every graded answer-sheet entry carries the original question text
       const questionById = new Map(
         (paperData.questions || []).map((q) => [q.id, q])
       );
@@ -382,7 +397,8 @@ export default function BatchExamPage({
           <div className="flex items-center gap-2 font-semibold">
             <BookmarkCheck className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>
-              Paper saved with questions and answers to Saved Papers.
+              Paper saved ({answerSheetResult.batchId || paperData?.batchId})
+              with questions and answers to Saved Papers.
             </span>
           </div>
           <Link
@@ -401,7 +417,8 @@ export default function BatchExamPage({
             Generating {countInput}-question {subject.name} exam paper...
           </p>
           <p className="text-xs text-slate-400">
-            Answers and mark schemes remain locked until you end the paper.
+            Questions are saved immediately with unique IDs; answers unlock when
+            you end the paper.
           </p>
           <button
             type="button"
@@ -440,9 +457,9 @@ export default function BatchExamPage({
             </div>
           </div>
 
-          {answerSheetResult.answerSheet.map((item) => (
+          {answerSheetResult.answerSheet.map((item, idx) => (
             <div
-              key={item.questionId}
+              key={`${item.batchId || "b"}_${item.questionId ?? idx}`}
               className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
             >
               <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
@@ -452,7 +469,7 @@ export default function BatchExamPage({
                   ) : (
                     <XCircle className="w-5 h-5 text-rose-600" />
                   )}
-                  <span>Question {item.questionNumber}</span>
+                  <span>Question {item.questionNumber || idx + 1}</span>
                 </div>
                 <span
                   className={`text-xs font-extrabold px-3 py-1 rounded-full ${
@@ -531,9 +548,9 @@ export default function BatchExamPage({
                     Mark-by-Mark Breakdown
                   </div>
                   <div className="space-y-2">
-                    {item.markBreakdown?.map((m, idx) => (
+                    {item.markBreakdown?.map((m, mIdx) => (
                       <div
-                        key={idx}
+                        key={mIdx}
                         className={`p-3 rounded-xl border flex items-start gap-3 text-xs sm:text-sm ${
                           m.earned
                             ? "bg-emerald-50/50 border-emerald-200"

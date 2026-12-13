@@ -17,37 +17,9 @@ const groqClient = process.env.GROQ_API_KEY
     })
   : null;
 
-const thirdApiKey = (
-  process.env.THIRD_AI_API_KEY ||
-  process.env.ILMU_API_KEY ||
-  ""
-).trim();
+// Track models that hit daily/minute 429 quota so we skip them temporarily
+const rateLimitedUntil = new Map();
 
-const thirdBaseUrl = (
-  process.env.THIRD_AI_BASE_URL ||
-  process.env.ILMU_BASE_URL ||
-  "https://api.ilmu.ai/v1"
-).trim();
-
-const thirdModel = (
-  process.env.THIRD_AI_MODEL ||
-  process.env.ILMU_MODEL ||
-  ""
-).trim();
-
-const thirdClient =
-  thirdApiKey && thirdBaseUrl
-    ? new OpenAI({
-        apiKey: thirdApiKey,
-        baseURL: thirdBaseUrl,
-      })
-    : null;
-
-// --- NEW: repair control characters / stray backslashes inside raw JSON text
-// before we ever hand it to JSON.parse. LLMs frequently emit LaTeX like
-// \rightarrow, \text{...}, \times, \beta etc. with a single backslash.
-// JSON.parse treats \r, \n, \t, \f, \b as control-character escapes and will
-// silently corrupt them (e.g. "\rightarrow" -> "<CR>ightarrow").
 function sanitizeModelJsonString(raw = "") {
   let text = String(raw).trim();
 
@@ -57,34 +29,106 @@ function sanitizeModelJsonString(raw = "") {
     .replace(/\s*```$/i, "")
     .trim();
 
-  // Fix single backslashes before letters that JSON treats as control escapes:
-  // \b (backspace), \f (form feed), \n (newline), \r (carriage return), \t (tab)
-  // Only when followed by 2+ letters, typical of LaTeX commands like \text,
-  // \frac, \times, \rightarrow, \beta, \rho (as opposed to a genuine escaped
-  // newline/tab inside prose, which is far less common in these fields but
-  // this heuristic can still occasionally over-fire — see note below).
-  text = text.replace(/\\(b|f|n|r|t)(?=[a-zA-Z]{2,})/g, "\\\\$1");
+  // Extract outermost JSON object if extra prose surrounds it
+  const firstBrace = text.indexOf("{");
+  const lastBrace = text.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+    text = text.slice(firstBrace, lastBrace + 1);
+  }
 
-  // Escape any stray single backslash not starting a valid JSON escape
-  // (\", \\, \/, \b, \f, \n, \r, \t, \uXXXX)
-  text = text.replace(/\\(?!["\\/bfnrtu])/g, "\\\\");
+  // Walk character-by-character inside JSON strings so valid escapes stay intact
+  // and any broken LaTeX backslash (\underline, \frac, \times, \rightarrow, \sqrt, etc.)
+  // gets properly escaped to \\ instead of crashing JSON.parse.
+  let out = "";
+  let inString = false;
 
-  return text;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (!inString) {
+      if (ch === '"') inString = true;
+      out += ch;
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = false;
+      out += ch;
+      continue;
+    }
+
+    if (ch === "\\") {
+      const next = text[i + 1];
+      if (next === undefined) {
+        out += "\\\\";
+        continue;
+      }
+
+      // Already an escaped backslash -> preserve pair
+      if (next === "\\") {
+        out += "\\\\";
+        i++;
+        continue;
+      }
+
+      // Escaped quote or forward slash -> valid JSON
+      if (next === '"' || next === "/") {
+        out += "\\" + next;
+        i++;
+        continue;
+      }
+
+      // Unicode escape: valid ONLY if followed by 4 hex digits (otherwise e.g. \underline)
+      if (next === "u") {
+        const hex = text.slice(i + 2, i + 6);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+          out += "\\u" + hex;
+          i += 5;
+        } else {
+          out += "\\\\u";
+          i++;
+        }
+        continue;
+      }
+
+      // Control escapes \b, \f, \n, \r, \t:
+      // If followed by another letter (e.g. \frac, \times, \text, \rightarrow, \beta, \neq, \nu),
+      // it's a LaTeX macro, NOT a control character -> double-escape it.
+      if (next === "b" || next === "f" || next === "n" || next === "r" || next === "t") {
+        const afterNext = text[i + 2] || "";
+        if (/[a-zA-Z]/.test(afterNext)) {
+          out += "\\\\" + next;
+        } else {
+          out += "\\" + next;
+        }
+        i++;
+        continue;
+      }
+
+      // Any other \X (e.g. \sqrt, \left, \right, \pi, \theta, \alpha, \frac, \div, \pm, \(, \[)
+      out += "\\\\" + next;
+      i++;
+      continue;
+    }
+
+    // Raw unescaped control chars inside strings
+    if (ch === "\n") {
+      out += "\\n";
+    } else if (ch === "\r") {
+      out += "\\r";
+    } else if (ch === "\t") {
+      out += "\\t";
+    } else {
+      out += ch;
+    }
+  }
+
+  return out;
 }
 
 function extractJSON(text) {
   const cleaned = sanitizeModelJsonString(text);
-
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const firstBrace = cleaned.indexOf("{");
-    const lastBrace = cleaned.lastIndexOf("}");
-    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
-    }
-    throw new Error("Model output did not contain valid JSON");
-  }
+  return JSON.parse(cleaned);
 }
 
 function normalizeLatexDelimiters(str) {
@@ -135,11 +179,17 @@ function sanitizeFields(obj) {
       comment: normalizeLatexDelimiters(m.comment),
     }));
   }
+  if (Array.isArray(clone.questions)) {
+    clone.questions = clone.questions.map((q) => sanitizeFields(q));
+  }
+  if (Array.isArray(clone.results)) {
+    clone.results = clone.results.map((r) => sanitizeFields(r));
+  }
 
   return clone;
 }
 
-async function withTimeout(runFn, timeoutMs = 20000, label = "AI request") {
+async function withTimeout(runFn, timeoutMs = 25000, label = "AI request") {
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(new Error(`${label} timed out after ${timeoutMs}ms`)),
@@ -153,6 +203,10 @@ async function withTimeout(runFn, timeoutMs = 20000, label = "AI request") {
 }
 
 async function callGeminiModel({ model, systemPrompt, userPrompt, temperature }) {
+  // Reasoning models like gemini-4-hydrogen need more time than flash-lite
+  const isHydrogen = model.toLowerCase().includes("hydrogen");
+  const timeoutMs = isHydrogen ? 45000 : 25000;
+
   const response = await withTimeout(
     (signal) =>
       geminiClient.models.generateContent({
@@ -165,7 +219,7 @@ async function callGeminiModel({ model, systemPrompt, userPrompt, temperature })
           abortSignal: signal,
         },
       }),
-    20000,
+    timeoutMs,
     `Gemini (${model})`
   );
   return sanitizeFields(extractJSON(response.text || ""));
@@ -193,19 +247,51 @@ async function callOpenAICompatible({
         },
         { signal }
       ),
-    20000,
+    25000,
     label
   );
   const raw = completion.choices[0]?.message?.content || "";
   return sanitizeFields(extractJSON(raw));
 }
 
+function getGeminiModelChain() {
+  const skipped = new Set(
+    (process.env.GEMINI_SKIP_MODELS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+
+  const extraModels = (process.env.GEMINI_OTHER_MODELS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const candidates = [
+    (process.env.GEMINI_HYDROGEN_MODEL || "gemini-4-hydrogen").trim(),
+    (process.env.GEMINI_LITE_MODEL || "gemini-3.5-flash-lite").trim(),
+    (process.env.GEMINI_MODEL || "gemini-3.8-flash").trim(),
+    ...extraModels,
+  ].filter(Boolean);
+
+  const now = Date.now();
+  const unique = [];
+  for (const m of candidates) {
+    if (skipped.has(m)) continue;
+    const blockedUntil = rateLimitedUntil.get(m) || 0;
+    if (blockedUntil > now) continue;
+    if (!unique.includes(m)) {
+      unique.push(m);
+    }
+  }
+  return unique;
+}
+
 /**
  * Fallback chain:
- * 1. Gemini primary model (GEMINI_MODEL)
- * 2. Gemini 3.5 Flash-Lite (gemini-3.5-flash-lite)
+ * 1. Gemini Hydrogen (GEMINI_HYDROGEN_MODEL)
+ * 2. Other Gemini models (GEMINI_LITE_MODEL, GEMINI_MODEL, GEMINI_OTHER_MODELS)
  * 3. Groq (GROQ_MODEL)
- * 4. 3rd OpenAI-compatible provider (THIRD_AI_* or ILMU_*)
  */
 export async function generateStructuredJSON({
   systemPrompt,
@@ -214,38 +300,28 @@ export async function generateStructuredJSON({
   allowFallback = true,
 }) {
   let lastError = null;
-  const primaryGeminiModel = (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim();
-  const liteGeminiModel = (
-    process.env.GEMINI_LITE_MODEL || "gemini-3.5-flash-lite"
-  ).trim();
+  const geminiModels = getGeminiModelChain();
 
-  // 1. Primary Gemini model
   if (geminiClient) {
-    try {
-      const data = await callGeminiModel({
-        model: primaryGeminiModel,
-        systemPrompt,
-        userPrompt,
-        temperature,
-      });
-      return { data, provider: `gemini:${primaryGeminiModel}` };
-    } catch (err) {
-      console.warn(`Gemini (${primaryGeminiModel}) failed:`, err.message);
-      lastError = err;
-    }
+    for (let i = 0; i < geminiModels.length; i++) {
+      const modelName = geminiModels[i];
+      if (i > 0 && !allowFallback) break;
 
-    // 2. Gemini 3.5 Flash-Lite
-    if (allowFallback && liteGeminiModel && liteGeminiModel !== primaryGeminiModel) {
       try {
         const data = await callGeminiModel({
-          model: liteGeminiModel,
+          model: modelName,
           systemPrompt,
           userPrompt,
           temperature,
         });
-        return { data, provider: `gemini:${liteGeminiModel}` };
+        return { data, provider: `gemini:${modelName}` };
       } catch (err) {
-        console.warn(`Gemini (${liteGeminiModel}) failed:`, err.message);
+        const msg = String(err?.message || err);
+        console.warn(`Gemini (${modelName}) failed:`, msg);
+        if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
+          // Skip rate-limited model for 10 minutes
+          rateLimitedUntil.set(modelName, Date.now() + 10 * 60 * 1000);
+        }
         lastError = err;
       }
     }
@@ -255,7 +331,6 @@ export async function generateStructuredJSON({
     throw lastError || new Error("Primary AI call failed");
   }
 
-  // 3. Groq fallback
   if (groqClient) {
     try {
       const groqModel = (
@@ -271,25 +346,7 @@ export async function generateStructuredJSON({
       });
       return { data, provider: "groq" };
     } catch (err) {
-      console.warn("Groq API fallback failed:", err.message);
-      lastError = err;
-    }
-  }
-
-  // 4. 3rd provider fallback
-  if (thirdClient && thirdModel) {
-    try {
-      const data = await callOpenAICompatible({
-        client: thirdClient,
-        model: thirdModel,
-        label: `Third Provider (${thirdModel})`,
-        systemPrompt,
-        userPrompt,
-        temperature,
-      });
-      return { data, provider: "third-provider" };
-    } catch (err) {
-      console.error("3rd AI provider fallback failed:", err.message);
+      console.error("Groq API fallback failed:", err.message);
       lastError = err;
     }
   }

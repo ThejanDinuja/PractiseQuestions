@@ -1283,6 +1283,15 @@ ${studentAnswer || "(No separate final answer provided)"}`,
   }
 });
 
+// Catch-all JSON error handler: ensures any unhandled error (e.g. a thrown
+// error from a route that isn't wrapped in try/catch, or an error passed to
+// next()) still returns JSON instead of Express's default HTML error page,
+// which the frontend can't parse.
+app.use((err, _req, res, _next) => {
+  console.error("Unhandled Express error:", err);
+  res.status(500).json({ error: err?.message || "Internal server error" });
+});
+
 async function startServer() {
   try {
     await initDb();
