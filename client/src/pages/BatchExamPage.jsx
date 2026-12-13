@@ -18,6 +18,22 @@ import { getSubjectBySlug } from "../syllabus";
 import MathText from "../components/MathText";
 import { saveCompletedPaper } from "./SavedPapersPage";
 
+async function parseJsonResponse(res, fallbackError) {
+  const rawText = await res.text();
+  let data = {};
+  try {
+    data = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    throw new Error(
+      rawText.trim() || `${fallbackError} (HTTP ${res.status})`
+    );
+  }
+  if (!res.ok) {
+    throw new Error(data.error || `${fallbackError} (HTTP ${res.status})`);
+  }
+  return data;
+}
+
 function AutoExpandAnswerBox({
   value,
   onChange,
@@ -137,10 +153,10 @@ export default function BatchExamPage({
             count: safeCount,
           }),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || "Failed to generate exam paper.");
-        }
+        const data = await parseJsonResponse(
+          res,
+          "Failed to generate exam paper."
+        );
 
         if (controller.signal.aborted) return;
 
@@ -203,8 +219,11 @@ export default function BatchExamPage({
     setSavedNotice(false);
 
     try {
-      const submissions = paperData.questions.map((q) => ({
+      const batchId = paperData.batchId || paperData.paperId || null;
+      const submissions = paperData.questions.map((q, idx) => ({
+        batchId: q.batchId || batchId,
         questionId: q.id,
+        questionNumber: q.questionNumber || idx + 1,
         studentAnswer: responses[q.id]?.answer || "",
         studentWorking: responses[q.id]?.working || "",
       }));
@@ -214,18 +233,42 @@ export default function BatchExamPage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           subjectCode: subject.code,
+          batchId,
           submissions,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to grade exam paper.");
-      }
+      const data = await parseJsonResponse(
+        res,
+        "Failed to grade exam paper."
+      );
 
-      setAnswerSheetResult(data);
+      // Ensure every graded answer-sheet entry carries the original question text
+      const questionById = new Map(
+        (paperData.questions || []).map((q) => [q.id, q])
+      );
+      const enrichedAnswerSheet = (data.answerSheet || []).map((item, idx) => {
+        const matchedQ =
+          questionById.get(item.questionId) || paperData.questions?.[idx];
+        return {
+          ...item,
+          question:
+            item.question ||
+            item.question_text ||
+            matchedQ?.question ||
+            "",
+        };
+      });
+
+      const finalResult = {
+        ...data,
+        answerSheet: enrichedAnswerSheet,
+      };
+
+      setAnswerSheetResult(finalResult);
 
       saveCompletedPaper(subject.code, {
-        id: paperData.paperId || `paper_${Date.now()}`,
+        id: data.batchId || batchId || `paper_${Date.now()}`,
+        batchId: data.batchId || batchId || null,
         subjectCode: subject.code,
         subjectName: subject.name,
         topicName: paperData.topicName || "Mixed Questions",
@@ -233,7 +276,8 @@ export default function BatchExamPage({
         totalEarned: data.totalEarned,
         totalPossible: data.totalPossible,
         percentage: data.percentage,
-        answerSheet: data.answerSheet || [],
+        questions: paperData.questions || [],
+        answerSheet: enrichedAnswerSheet,
         completedAtFormatted: new Date().toLocaleString(),
       });
       setSavedNotice(true);
