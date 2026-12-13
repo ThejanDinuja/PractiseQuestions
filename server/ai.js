@@ -43,12 +43,37 @@ const thirdClient =
       })
     : null;
 
-function extractJSON(text) {
-  const cleaned = text
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/```\s*$/i, "")
+// --- NEW: repair control characters / stray backslashes inside raw JSON text
+// before we ever hand it to JSON.parse. LLMs frequently emit LaTeX like
+// \rightarrow, \text{...}, \times, \beta etc. with a single backslash.
+// JSON.parse treats \r, \n, \t, \f, \b as control-character escapes and will
+// silently corrupt them (e.g. "\rightarrow" -> "<CR>ightarrow").
+function sanitizeModelJsonString(raw = "") {
+  let text = String(raw).trim();
+
+  // Strip ```json fences if present
+  text = text
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
     .trim();
+
+  // Fix single backslashes before letters that JSON treats as control escapes:
+  // \b (backspace), \f (form feed), \n (newline), \r (carriage return), \t (tab)
+  // Only when followed by 2+ letters, typical of LaTeX commands like \text,
+  // \frac, \times, \rightarrow, \beta, \rho (as opposed to a genuine escaped
+  // newline/tab inside prose, which is far less common in these fields but
+  // this heuristic can still occasionally over-fire — see note below).
+  text = text.replace(/\\(b|f|n|r|t)(?=[a-zA-Z]{2,})/g, "\\\\$1");
+
+  // Escape any stray single backslash not starting a valid JSON escape
+  // (\", \\, \/, \b, \f, \n, \r, \t, \uXXXX)
+  text = text.replace(/\\(?!["\\/bfnrtu])/g, "\\\\");
+
+  return text;
+}
+
+function extractJSON(text) {
+  const cleaned = sanitizeModelJsonString(text);
 
   try {
     return JSON.parse(cleaned);

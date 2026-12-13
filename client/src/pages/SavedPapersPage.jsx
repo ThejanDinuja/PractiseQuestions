@@ -42,6 +42,32 @@ export function saveCompletedPaper(subjectCode, paperRecord) {
   }
 }
 
+// Resolve the display text for one answer-sheet item, checking every place
+// the question text could plausibly live: the item itself (new/fixed server
+// responses), the paper's parallel `questions` array matched by id or
+// question number (not just array position, since order isn't guaranteed to
+// line up), and only falling back to the placeholder if none of those have it.
+function resolveQuestionText(item, paper, itemIdx) {
+  const qNum = item.questionNumber || itemIdx + 1;
+
+  const matchedQuestionObj =
+    (Array.isArray(paper.questions) &&
+      paper.questions.find(
+        (q) =>
+          (item.questionId != null && q.id === item.questionId) ||
+          (q.questionNumber != null && q.questionNumber === qNum)
+      )) ||
+    paper.questions?.[itemIdx];
+
+  return (
+    item.question ||
+    item.question_text ||
+    matchedQuestionObj?.question ||
+    matchedQuestionObj?.question_text ||
+    "(Question text unavailable)"
+  );
+}
+
 export default function SavedPapersPage() {
   const { subjectSlug } = useParams();
   const navigate = useNavigate();
@@ -240,10 +266,11 @@ export default function SavedPapersPage() {
                 {isOpen && (
                   <div className="p-5 sm:p-6 space-y-6">
                     {sheetItems.map((item, itemIdx) => {
-                      const questionText =
-                        item.question ||
-                        paper.questions?.[itemIdx]?.question ||
-                        "(Question text unavailable)";
+                      const questionText = resolveQuestionText(
+                        item,
+                        paper,
+                        itemIdx
+                      );
 
                       return (
                         <div

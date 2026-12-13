@@ -845,7 +845,7 @@ For EACH question in the paper, you must:
         question_id: record.id,
         topic_id: record.topic_id,
         difficulty: record.difficulty,
-        question: record.question,
+        question: record.question_text,
         total_marks: Number(record.marks),
         official_correct_answer: record.correct_answer,
         official_model_solution: record.model_solution,
@@ -951,7 +951,7 @@ For EACH question in the paper, you must:
         questionNumber,
         questionId: record.id,
         topicId: record.topic_id,
-        question: record.question,
+        question: record.question_text,
         studentAnswer,
         studentWorking,
         marksAwarded,
@@ -1087,7 +1087,7 @@ RULES:
   try {
     const { data: result } = await generateStructuredJSON({
       systemPrompt,
-      userPrompt: `Question (${record.marks} marks): ${record.question}
+      userPrompt: `Question (${record.marks} marks): ${record.question_text}
 Official Final Answer: ${record.correct_answer}
 Model Solution: ${record.model_solution}
 Mark Scheme: ${JSON.stringify(record.mark_scheme)}
@@ -1166,7 +1166,7 @@ RULES:
       systemPrompt,
       userPrompt: `Subject: ${subject.name} (${subject.code})
 Topic: ${topic.name}
-Question: ${record.question}
+Question: ${record.question_text}
 Student's Answer: ${studentAnswer || "(none)"}
 Official Answer: ${record.correct_answer}
 Model Solution: ${record.model_solution}`,
@@ -1231,7 +1231,7 @@ RULES:
   try {
     const { data: graded } = await generateStructuredJSON({
       systemPrompt,
-      userPrompt: `Question (${record.marks} marks): ${record.question}
+      userPrompt: `Question (${record.marks} marks): ${record.question_text}
 Official Final Answer: ${record.correct_answer}
 Official Model Solution: ${record.model_solution}
 Official Mark Scheme: ${JSON.stringify(record.mark_scheme)}
