@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Square,
   BookmarkCheck,
+  RefreshCw,
 } from "lucide-react";
 import { getSubjectBySlug } from "../syllabus";
 import MathText from "../components/MathText";
@@ -38,6 +39,7 @@ function AutoExpandAnswerBox({
   value,
   onChange,
   placeholder,
+  disabled = false,
   minRows = 1,
   maxHeightPx = 220,
   className = "",
@@ -67,6 +69,7 @@ function AutoExpandAnswerBox({
     <textarea
       ref={textareaRef}
       rows={minRows}
+      disabled={disabled}
       value={value}
       onChange={(e) => {
         onChange(e.target.value);
@@ -74,7 +77,7 @@ function AutoExpandAnswerBox({
       }}
       onKeyDown={handleKeyDown}
       placeholder={placeholder}
-      className={`w-full rounded-xl border border-slate-300 text-sm text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all resize-none ${className}`}
+      className={`w-full rounded-xl border border-slate-300 text-sm text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all resize-none disabled:bg-slate-100 disabled:text-slate-400 ${className}`}
     />
   );
 }
@@ -111,6 +114,10 @@ export default function BatchExamPage({
   const [responses, setResponses] = useState({});
   const [answerSheetResult, setAnswerSheetResult] = useState(null);
 
+  // Per-question recheck state (isolated to each questionId)
+  const [recheckingIds, setRecheckingIds] = useState({});
+  const [recheckByQuestionId, setRecheckByQuestionId] = useState({});
+
   const abortControllerRef = useRef(null);
   const userStoppedRef = useRef(false);
   const requestSeqRef = useRef(0);
@@ -146,6 +153,8 @@ export default function BatchExamPage({
       setAnswerSheetResult(null);
       setSavedNotice(false);
       setResponses({});
+      setRecheckingIds({});
+      setRecheckByQuestionId({});
 
       try {
         const res = await fetch("/api/exam/generate", {
@@ -228,21 +237,75 @@ export default function BatchExamPage({
     }));
   };
 
+  // Rechecks ONLY this single question on the answers page; other questions remain untouched
+  const handleRecheckQuestion = async (item) => {
+    const qKey = item.questionId ?? item.questionNumber;
+    if (qKey === undefined || qKey === null) return;
+
+    setRecheckingIds((prev) => ({ ...prev, [qKey]: true }));
+    setError("");
+
+    try {
+      const res = await fetch("/api/exam/recheck", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subjectCode: subject.code,
+          items: [
+            {
+              batchId: item.batchId || paperData?.batchId || null,
+              questionId: item.questionId,
+              questionNumber: item.questionNumber,
+              question: item.question,
+              totalMarks: item.totalMarks,
+              verifiedAnswer: item.verifiedAnswer,
+              verifiedSolution: item.verifiedSolution,
+              studentAnswer: item.studentAnswer || "",
+            },
+          ],
+        }),
+      });
+      const data = await parseJsonResponse(res, "Failed to recheck question.");
+      const resultForQuestion = Array.isArray(data.results)
+        ? data.results.find(
+            (r) =>
+              Number(r.questionId) === Number(item.questionId) ||
+              Number(r.questionNumber) === Number(item.questionNumber)
+          ) || data.results[0]
+        : null;
+
+      if (resultForQuestion) {
+        setRecheckByQuestionId((prev) => ({
+          ...prev,
+          [qKey]: resultForQuestion,
+        }));
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRecheckingIds((prev) => ({ ...prev, [qKey]: false }));
+    }
+  };
+
   const handleEndPaper = async () => {
     if (!paperData?.questions?.length) return;
     setSubmittingPaper(true);
     setError("");
     setSavedNotice(false);
+    setRecheckingIds({});
+    setRecheckByQuestionId({});
 
     try {
       const batchId = paperData.batchId || paperData.paperId || null;
-      const submissions = paperData.questions.map((q, idx) => ({
-        batchId: q.batchId || batchId,
-        questionId: q.id,
-        questionNumber: q.questionNumber || idx + 1,
-        studentAnswer: responses[q.id]?.answer || "",
-        studentWorking: responses[q.id]?.working || "",
-      }));
+      const submissions = paperData.questions
+        .filter((q) => !q.scrapped)
+        .map((q, idx) => ({
+          batchId: q.batchId || batchId,
+          questionId: q.id,
+          questionNumber: q.questionNumber || idx + 1,
+          studentAnswer: responses[q.id]?.answer || "",
+          studentWorking: responses[q.id]?.working || "",
+        }));
 
       const res = await fetch("/api/exam/submit", {
         method: "POST",
@@ -271,6 +334,7 @@ export default function BatchExamPage({
             item.question_text ||
             matchedQ?.question ||
             "",
+          scrapped: Boolean(matchedQ?.scrapped),
         };
       });
 
@@ -417,8 +481,8 @@ export default function BatchExamPage({
             Generating {countInput}-question {subject.name} exam paper...
           </p>
           <p className="text-xs text-slate-400">
-            Questions are saved immediately with unique IDs; answers unlock when
-            you end the paper.
+            Questions are vetted and saved immediately; answers unlock when you
+            end the paper.
           </p>
           <button
             type="button"
@@ -441,8 +505,8 @@ export default function BatchExamPage({
                 {subject.name} ({subject.code}) — {paperData?.topicName}
               </h2>
               <p className="text-xs text-slate-300">
-                Cross-checked against each question prompt with mark-by-mark
-                examiner notes.
+                Each question can be rechecked individually without modifying
+                other questions.
               </p>
             </div>
 
@@ -457,137 +521,219 @@ export default function BatchExamPage({
             </div>
           </div>
 
-          {answerSheetResult.answerSheet.map((item, idx) => (
-            <div
-              key={`${item.batchId || "b"}_${item.questionId ?? idx}`}
-              className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
-            >
-              <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-                  {item.isFullyCorrect ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                  ) : (
-                    <XCircle className="w-5 h-5 text-rose-600" />
-                  )}
-                  <span>Question {item.questionNumber || idx + 1}</span>
-                </div>
-                <span
-                  className={`text-xs font-extrabold px-3 py-1 rounded-full ${
-                    item.isFullyCorrect
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-amber-100 text-amber-900"
-                  }`}
-                >
-                  {item.marksAwarded} / {item.totalMarks} Marks
-                </span>
-              </div>
+          {answerSheetResult.answerSheet.map((item, idx) => {
+            const qKey = item.questionId ?? item.questionNumber ?? idx;
+            const isRechecking = Boolean(recheckingIds[qKey]);
+            const recheckInfo = recheckByQuestionId[qKey];
+            const isScrapped =
+              Boolean(item.scrapped) ||
+              item.question === "Question was scrapped due to discrepancies";
 
-              <div className="p-5 sm:p-6 space-y-5">
-                <div className="text-sm sm:text-base text-slate-900">
-                  <MathText text={item.question} />
-                  <span className="ml-2 font-bold text-slate-600">
-                    [{item.totalMarks}]
-                  </span>
-                </div>
-
-                <div
-                  className={`rounded-xl p-3.5 border text-xs flex items-start gap-2.5 ${
-                    item.crossCheck?.consistent !== false
-                      ? "bg-emerald-50/60 border-emerald-200 text-emerald-900"
-                      : "bg-amber-50 border-amber-300 text-amber-950"
-                  }`}
-                >
-                  {item.crossCheck?.consistent !== false ? (
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  )}
-                  <div>
-                    <span className="font-bold">
-                      Question-Answer Cross-Check:{" "}
-                    </span>
-                    <MathText
-                      text={
-                        item.crossCheck?.note ||
-                        "Verified consistent with question"
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Your Answer
-                    </div>
-                    <div className="text-slate-900 font-medium whitespace-pre-line">
-                      {item.studentAnswer || "(No final answer entered)"}
-                    </div>
-                    {item.studentWorking && (
-                      <div className="pt-2 mt-2 border-t border-slate-200/80 text-xs text-slate-600 whitespace-pre-line font-mono">
-                        {item.studentWorking}
-                      </div>
+            return (
+              <div
+                key={`${item.batchId || "b"}_${qKey}`}
+                className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
+              >
+                <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+                    {isScrapped ? (
+                      <AlertTriangle className="w-5 h-5 text-amber-600" />
+                    ) : item.isFullyCorrect ? (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                    ) : (
+                      <XCircle className="w-5 h-5 text-rose-600" />
                     )}
+                    <span>Question {item.questionNumber || idx + 1}</span>
                   </div>
 
-                  <div className="rounded-xl bg-indigo-50/50 border border-indigo-200/80 p-3.5 space-y-1.5">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
-                      Verified Answer & Model Solution
-                    </div>
-                    <div className="font-bold text-slate-900">
-                      <MathText text={item.verifiedAnswer} />
-                    </div>
-                    <div className="text-xs text-slate-700 pt-1">
-                      <MathText text={item.verifiedSolution} />
-                    </div>
+                  <div className="flex items-center gap-2">
+                    {!isScrapped && (
+                      <button
+                        type="button"
+                        disabled={isRechecking}
+                        onClick={() => handleRecheckQuestion(item)}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition-colors"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${
+                            isRechecking ? "animate-spin" : ""
+                          }`}
+                        />
+                        {isRechecking ? "Rechecking..." : "Recheck"}
+                      </button>
+                    )}
+                    <span
+                      className={`text-xs font-extrabold px-3 py-1 rounded-full ${
+                        item.isFullyCorrect
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {item.marksAwarded} / {item.totalMarks} Marks
+                    </span>
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Mark-by-Mark Breakdown
-                  </div>
-                  <div className="space-y-2">
-                    {item.markBreakdown?.map((m, mIdx) => (
-                      <div
-                        key={mIdx}
-                        className={`p-3 rounded-xl border flex items-start gap-3 text-xs sm:text-sm ${
-                          m.earned
-                            ? "bg-emerald-50/50 border-emerald-200"
-                            : "bg-rose-50/50 border-rose-200"
-                        }`}
-                      >
-                        <span
-                          className={`font-extrabold px-2 py-0.5 rounded-md shrink-0 ${
-                            m.earned
-                              ? "bg-emerald-600 text-white"
-                              : "bg-rose-600 text-white"
+                <div className="p-5 sm:p-6 space-y-5">
+                  {isScrapped ? (
+                    <div className="rounded-xl p-4 bg-amber-50 border border-amber-300 text-amber-950 text-sm font-bold">
+                      Question was scrapped due to discrepancies
+                    </div>
+                  ) : (
+                    <>
+                      <div className="text-sm sm:text-base text-slate-900">
+                        <MathText text={item.question} />
+                        <span className="ml-2 font-bold text-slate-600">
+                          [{item.totalMarks}]
+                        </span>
+                      </div>
+
+                      {recheckInfo && (
+                        <div
+                          className={`rounded-xl p-3.5 border text-xs space-y-1.5 ${
+                            recheckInfo.matchesCurrent
+                              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                              : "bg-amber-50 border-amber-300 text-amber-950"
                           }`}
                         >
-                          {m.code} {m.earned ? "✓" : "✗"}
-                        </span>
-                        <div className="space-y-0.5">
-                          <div className="font-semibold text-slate-900">
-                            <MathText text={m.criterion} />
+                          <div className="font-bold">
+                            {recheckInfo.matchesCurrent
+                              ? "Recheck Passed: Answer matches current verified answer."
+                              : "Recheck Flagged Discrepancy: Answer differs from current verified answer."}
                           </div>
-                          <div className="text-xs text-slate-600">
-                            <MathText text={m.comment} />
+                          {!recheckInfo.matchesCurrent &&
+                            recheckInfo.discrepancyReason && (
+                              <div>
+                                <span className="font-semibold">
+                                  Issue found:{" "}
+                                </span>
+                                <MathText
+                                  text={recheckInfo.discrepancyReason}
+                                />
+                              </div>
+                            )}
+                          {!recheckInfo.matchesCurrent && (
+                            <div className="pt-1 border-t border-amber-200/80 space-y-1">
+                              <div>
+                                <span className="font-bold">
+                                  Rechecked Answer:{" "}
+                                </span>
+                                <MathText text={recheckInfo.recheckedAnswer} />
+                              </div>
+                              <div>
+                                <span className="font-bold">
+                                  Rechecked Solution:{" "}
+                                </span>
+                                <MathText
+                                  text={recheckInfo.recheckedSolution}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div
+                        className={`rounded-xl p-3.5 border text-xs flex items-start gap-2.5 ${
+                          item.crossCheck?.consistent !== false
+                            ? "bg-emerald-50/60 border-emerald-200 text-emerald-900"
+                            : "bg-amber-50 border-amber-300 text-amber-950"
+                        }`}
+                      >
+                        {item.crossCheck?.consistent !== false ? (
+                          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        )}
+                        <div>
+                          <span className="font-bold">
+                            Question-Answer Cross-Check:{" "}
+                          </span>
+                          <MathText
+                            text={
+                              item.crossCheck?.note ||
+                              "Verified consistent with question"
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            Your Answer
+                          </div>
+                          <div className="text-slate-900 font-medium whitespace-pre-line">
+                            {item.studentAnswer || "(No final answer entered)"}
+                          </div>
+                          {item.studentWorking && (
+                            <div className="pt-2 mt-2 border-t border-slate-200/80 text-xs text-slate-600 whitespace-pre-line font-mono">
+                              {item.studentWorking}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-xl bg-indigo-50/50 border border-indigo-200/80 p-3.5 space-y-1.5">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                            Verified Answer & Model Solution
+                          </div>
+                          <div className="font-bold text-slate-900">
+                            <MathText text={item.verifiedAnswer} />
+                          </div>
+                          <div className="text-xs text-slate-700 pt-1">
+                            <MathText text={item.verifiedSolution} />
                           </div>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                </div>
 
-                <div className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-700">
-                  <span className="font-bold text-slate-900">
-                    Examiner Note:{" "}
-                  </span>
-                  <MathText text={item.examinerComment} />
+                      <div className="space-y-2">
+                        <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Mark-by-Mark Breakdown
+                        </div>
+                        <div className="space-y-2">
+                          {item.markBreakdown?.map((m, mIdx) => (
+                            <div
+                              key={mIdx}
+                              className={`p-3 rounded-xl border flex items-start gap-3 text-xs sm:text-sm ${
+                                m.earned
+                                  ? "bg-emerald-50/50 border-emerald-200"
+                                  : "bg-rose-50/50 border-rose-200"
+                              }`}
+                            >
+                              <span
+                                className={`font-extrabold px-2 py-0.5 rounded-md shrink-0 ${
+                                  m.earned
+                                    ? "bg-emerald-600 text-white"
+                                    : "bg-rose-600 text-white"
+                                }`}
+                              >
+                                {m.code} {m.earned ? "✓" : "✗"}
+                              </span>
+                              <div className="space-y-0.5">
+                                <div className="font-semibold text-slate-900">
+                                  <MathText text={m.criterion} />
+                                </div>
+                                <div className="text-xs text-slate-600">
+                                  <MathText text={m.comment} />
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-700">
+                        <span className="font-bold text-slate-900">
+                          Examiner Note:{" "}
+                        </span>
+                        <MathText text={item.examinerComment} />
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : (
         paperData && (
@@ -623,6 +769,10 @@ export default function BatchExamPage({
 
             {paperData.questions.map((q) => {
               const r = responses[q.id] || { answer: "", working: "" };
+              const isScrapped =
+                Boolean(q.scrapped) ||
+                q.question === "Question was scrapped due to discrepancies";
+
               return (
                 <div
                   key={q.id}
@@ -638,47 +788,55 @@ export default function BatchExamPage({
                     </span>
                   </div>
 
-                  <div className="text-sm sm:text-base text-slate-900">
-                    <MathText text={q.question} />
-                    <span className="ml-2 font-bold text-slate-600">
-                      [{q.marks}]
-                    </span>
-                  </div>
-
-                  <div className="space-y-3 pt-2 border-t border-slate-100">
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                          Final Answer
-                        </label>
-                        <span className="text-[11px] text-slate-400">
-                          Shift + Enter to expand & add a new line
+                  {isScrapped ? (
+                    <div className="rounded-xl p-4 bg-amber-50 border border-amber-300 text-amber-950 text-sm font-bold">
+                      Question was scrapped due to discrepancies
+                    </div>
+                  ) : (
+                    <>
+                      <div className="text-sm sm:text-base text-slate-900">
+                        <MathText text={q.question} />
+                        <span className="ml-2 font-bold text-slate-600">
+                          [{q.marks}]
                         </span>
                       </div>
-                      <AutoExpandAnswerBox
-                        minRows={1}
-                        maxHeightPx={220}
-                        value={r.answer}
-                        onChange={(val) => updateField(q.id, "answer", val)}
-                        placeholder="Enter your final answer (Shift + Enter for new line)..."
-                        className="px-3.5 py-2"
-                      />
-                    </div>
 
-                    <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
-                        Working (Optional)
-                      </label>
-                      <AutoExpandAnswerBox
-                        minRows={3}
-                        maxHeightPx={320}
-                        value={r.working}
-                        onChange={(val) => updateField(q.id, "working", val)}
-                        placeholder="Write your working steps..."
-                        className="px-3.5 py-2 font-mono"
-                      />
-                    </div>
-                  </div>
+                      <div className="space-y-3 pt-2 border-t border-slate-100">
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                              Final Answer
+                            </label>
+                            <span className="text-[11px] text-slate-400">
+                              Shift + Enter to expand & add a new line
+                            </span>
+                          </div>
+                          <AutoExpandAnswerBox
+                            minRows={1}
+                            maxHeightPx={220}
+                            value={r.answer}
+                            onChange={(val) => updateField(q.id, "answer", val)}
+                            placeholder="Enter your final answer (Shift + Enter for new line)..."
+                            className="px-3.5 py-2"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                            Working (Optional)
+                          </label>
+                          <AutoExpandAnswerBox
+                            minRows={3}
+                            maxHeightPx={320}
+                            value={r.working}
+                            onChange={(val) => updateField(q.id, "working", val)}
+                            placeholder="Write your working steps..."
+                            className="px-3.5 py-2 font-mono"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               );
             })}
@@ -695,7 +853,9 @@ export default function BatchExamPage({
                 ) : (
                   <FlagOff className="w-4 h-4" />
                 )}
-                {submittingPaper ? "Marking Paper..." : "End Paper & View Answers"}
+                {submittingPaper
+                  ? "Marking Paper..."
+                  : "End Paper & View Answers"}
               </button>
             </div>
           </div>

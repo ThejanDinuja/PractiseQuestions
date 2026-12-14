@@ -60,6 +60,14 @@ export async function initDb() {
     ALTER TABLE generated_questions
     ADD COLUMN IF NOT EXISTS question_number INTEGER;
   `);
+  await pool.query(`
+    ALTER TABLE generated_questions
+    ADD COLUMN IF NOT EXISTS scrapped BOOLEAN DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE generated_questions
+    ADD COLUMN IF NOT EXISTS vetting_note TEXT DEFAULT '';
+  `);
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS exam_batch_answers (
@@ -110,7 +118,14 @@ export async function initDb() {
   console.log("Database tables verified/created.");
 }
 
+/**
+ * Saves a newly generated question, OR updates an existing one in place when
+ * `id` is provided (used by the repair/vetting flow in index.js, which
+ * re-saves a question after a targeted single-question repair, or marks it
+ * scrapped after exhausting repair attempts).
+ */
 export async function saveGeneratedQuestion({
+  id = null,
   sessionId = null,
   batchId = null,
   questionNumber = null,
@@ -122,8 +137,48 @@ export async function saveGeneratedQuestion({
   correct_answer,
   model_solution,
   mark_scheme,
+  scrapped = false,
+  vetting_note = "",
 }) {
   const markSchemeJson = JSON.stringify(mark_scheme || []);
+
+  if (id) {
+    const res = await pool.query(
+      `UPDATE generated_questions SET
+        session_id = $1,
+        batch_id = $2,
+        question_number = $3,
+        subject_code = $4,
+        topic_id = $5,
+        difficulty = $6,
+        question_text = $7,
+        marks = $8,
+        correct_answer = $9,
+        model_solution = $10,
+        mark_scheme_json = $11,
+        scrapped = $12,
+        vetting_note = $13
+      WHERE id = $14
+      RETURNING id`,
+      [
+        sessionId,
+        batchId,
+        questionNumber,
+        subjectCode,
+        topicId,
+        difficulty,
+        question,
+        marks,
+        correct_answer,
+        model_solution,
+        markSchemeJson,
+        scrapped,
+        vetting_note,
+        id,
+      ]
+    );
+    return res.rows[0]?.id ?? id;
+  }
 
   const res = await pool.query(
     `INSERT INTO generated_questions (
@@ -137,9 +192,11 @@ export async function saveGeneratedQuestion({
       marks,
       correct_answer,
       model_solution,
-      mark_scheme_json
+      mark_scheme_json,
+      scrapped,
+      vetting_note
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
     RETURNING id`,
     [
       sessionId,
@@ -153,6 +210,8 @@ export async function saveGeneratedQuestion({
       correct_answer,
       model_solution,
       markSchemeJson,
+      scrapped,
+      vetting_note,
     ]
   );
 
@@ -277,6 +336,7 @@ export async function getSavedBatchPapers(subjectCode) {
       questionNumber: qNum,
       question: q.question_text,
       marks: Number(q.marks),
+      scrapped: Boolean(q.scrapped),
     });
 
     if (savedAns) {
@@ -298,6 +358,7 @@ export async function getSavedBatchPapers(subjectCode) {
         questionId: q.id,
         topicId: q.topic_id,
         question: q.question_text,
+        scrapped: Boolean(q.scrapped),
         studentAnswer: savedAns.student_answer || "",
         studentWorking: savedAns.student_working || "",
         marksAwarded: Number(savedAns.marks_awarded || 0),
@@ -308,6 +369,33 @@ export async function getSavedBatchPapers(subjectCode) {
         crossCheck,
         markBreakdown,
         examinerComment: savedAns.examiner_comment || "",
+      });
+    } else if (q.scrapped) {
+      // Scrapped questions never get a row in exam_batch_answers (they were
+      // skipped during /api/exam/submit), so synthesize a placeholder entry
+      // here so saved papers still remember and display the scrapped slot.
+      batchMap.get(q.batch_id).answerSheet.push({
+        batchId: q.batch_id,
+        questionNumber: qNum,
+        questionId: q.id,
+        topicId: q.topic_id,
+        question:
+          q.question_text || "Question was scrapped due to discrepancies",
+        scrapped: true,
+        studentAnswer: "",
+        studentWorking: "",
+        marksAwarded: 0,
+        totalMarks: 0,
+        isFullyCorrect: false,
+        verifiedAnswer: "Question was scrapped due to discrepancies",
+        verifiedSolution:
+          q.vetting_note || "Question was scrapped due to discrepancies",
+        crossCheck: {
+          consistent: false,
+          note: q.vetting_note || "Question was scrapped due to discrepancies",
+        },
+        markBreakdown: [],
+        examinerComment: "Question was scrapped due to discrepancies",
       });
     }
   }

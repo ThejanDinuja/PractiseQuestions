@@ -4,6 +4,11 @@ import dotenv from "dotenv";
 import { SYLLABI } from "./syllabus.js";
 import { generateStructuredJSON } from "./ai.js";
 import {
+  vetQuestionsBatch,
+  repairSingleQuestion,
+  recheckQuestionsBatch,
+} from "./vetting.js";
+import {
   initDb,
   getAllStats,
   getRecentQuestions,
@@ -576,7 +581,9 @@ app.get("/api/exam/batches", async (req, res) => {
   }
 });
 
-// POST /api/exam/generate - Save every generated question immediately with unique batchId & questionNumber
+// POST /api/exam/generate - Save every generated question immediately with unique batchId & questionNumber,
+// then vet the batch for discrepancies, attempt up to 2 targeted repairs per flagged question, and
+// scrap any question still invalid after repairs.
 app.post("/api/exam/generate", async (req, res) => {
   const {
     subjectCode,
@@ -672,7 +679,10 @@ app.post("/api/exam/generate", async (req, res) => {
         avoidPool.push(draft.question);
         acceptedInChunk++;
 
-        // Intentionally omit correct_answer, model_solution, and mark_scheme until End Paper
+        // Keep the full draft (_draft) temporarily so the vetting/repair step
+        // below has the answer/solution/mark scheme to check against. It is
+        // deleted before the response is sent, since answers stay hidden
+        // until End Paper.
         savedPaperQuestions.push({
           id: questionId,
           batchId,
@@ -680,6 +690,12 @@ app.post("/api/exam/generate", async (req, res) => {
           topicLabel: draft.topic_label || topic.name,
           question: draft.question,
           marks,
+          _draft: {
+            question: draft.question,
+            correct_answer: draft.correct_answer,
+            model_solution: draft.model_solution || draft.correct_answer,
+            mark_scheme: markScheme,
+          },
         });
 
         if (savedPaperQuestions.length >= totalRequested) break;
@@ -693,6 +709,145 @@ app.post("/api/exam/generate", async (req, res) => {
       return res
         .status(500)
         .json({ error: "Failed to generate exam paper questions." });
+    }
+
+    // --- Vetting + repair + scrap pass ---
+    try {
+      const { verdicts } = await vetQuestionsBatch({
+        questions: savedPaperQuestions.map((q, idx) => ({
+          ...q,
+          questionNumber: q.questionNumber || idx + 1,
+          difficulty,
+          correct_answer: q._draft?.correct_answer || "",
+          model_solution: q._draft?.model_solution || "",
+          mark_scheme: q._draft?.mark_scheme || [],
+        })),
+        subject,
+        difficulty,
+      });
+
+      const verdictByNum = new Map(
+        verdicts.map((v) => [Number(v.question_number), v])
+      );
+
+      for (let i = 0; i < savedPaperQuestions.length; i++) {
+        const qItem = savedPaperQuestions[i];
+        const qNum = qItem.questionNumber || i + 1;
+        let verdict = verdictByNum.get(qNum) || { valid: true, mistake: "" };
+        let draft = qItem._draft;
+        let repairAttempts = 0;
+
+        while (!verdict.valid && repairAttempts < 2) {
+          repairAttempts += 1;
+          try {
+            const repaired = await repairSingleQuestion({
+              originalQuestion: draft,
+              mistake: verdict.mistake,
+              subject,
+              topic,
+              difficulty,
+              attempt: repairAttempts,
+            });
+
+            if (repaired?.question && repaired?.correct_answer) {
+              draft = {
+                ...draft,
+                ...repaired,
+                marks: Math.min(
+                  6,
+                  Math.max(1, Number(repaired.marks) || qItem.marks || 2)
+                ),
+              };
+
+              await saveGeneratedQuestion({
+                id: qItem.id,
+                sessionId: activeSession.id,
+                batchId,
+                questionNumber: qNum,
+                subjectCode,
+                topicId: isMixedAllTopics ? "mixed-questions" : topic.id,
+                difficulty,
+                question: draft.question,
+                marks: draft.marks,
+                correct_answer: draft.correct_answer,
+                model_solution: draft.model_solution || draft.correct_answer,
+                mark_scheme: draft.mark_scheme,
+                scrapped: false,
+                vetting_note: "",
+              });
+
+              const singleCheck = await vetQuestionsBatch({
+                questions: [{ ...draft, questionNumber: qNum }],
+                subject,
+                difficulty,
+              });
+              verdict = singleCheck.verdicts[0] || { valid: true, mistake: "" };
+            } else {
+              verdict = {
+                valid: false,
+                mistake: verdict.mistake || "Repair produced incomplete output.",
+              };
+            }
+          } catch (repairErr) {
+            console.warn(
+              `Repair attempt ${repairAttempts} for Q${qNum} failed:`,
+              repairErr.message
+            );
+            verdict = {
+              valid: false,
+              mistake: verdict.mistake || repairErr.message,
+            };
+          }
+        }
+
+        if (!verdict.valid) {
+          const scrapMessage = "Question was scrapped due to discrepancies";
+          await saveGeneratedQuestion({
+            id: qItem.id,
+            sessionId: activeSession.id,
+            batchId,
+            questionNumber: qNum,
+            subjectCode,
+            topicId: isMixedAllTopics ? "mixed-questions" : topic.id,
+            difficulty,
+            question: scrapMessage,
+            marks: 0,
+            correct_answer: scrapMessage,
+            model_solution: verdict.mistake || scrapMessage,
+            mark_scheme: [],
+            scrapped: true,
+            vetting_note: verdict.mistake || scrapMessage,
+          });
+
+          savedPaperQuestions[i] = {
+            ...qItem,
+            question: scrapMessage,
+            marks: 0,
+            scrapped: true,
+            vettingNote: verdict.mistake || "",
+            repairAttempts,
+          };
+        } else {
+          savedPaperQuestions[i] = {
+            ...qItem,
+            topicLabel: draft.topic_label || qItem.topicLabel,
+            question: draft.question,
+            marks: draft.marks,
+            scrapped: false,
+            repairAttempts,
+          };
+        }
+
+        delete savedPaperQuestions[i]._draft;
+      }
+    } catch (vetErr) {
+      // If vetting itself fails entirely, don't block the whole paper —
+      // log it and serve the unvetted questions rather than erroring out.
+      console.warn(
+        "Batch vetting step failed; serving unvetted questions:",
+        vetErr.message
+      );
+      for (const q of savedPaperQuestions) delete q._draft;
     }
 
     const totalMarks = savedPaperQuestions.reduce(
@@ -721,8 +876,96 @@ app.post("/api/exam/generate", async (req, res) => {
           ? `Saved ${savedPaperQuestions.length} questions under batch ${batchId} before encountering an error.`
           : "Failed to generate batch exam paper. Check API keys, quotas, or try a smaller question count.",
       batchId,
-      partialQuestions: savedPaperQuestions,
+      partialQuestions: savedPaperQuestions.map((q) => {
+        const { _draft, ...rest } = q;
+        return rest;
+      }),
     });
+  }
+});
+
+// Coalesce concurrent recheck calls within 80ms into one batched AI call,
+// so multiple near-simultaneous recheck requests don't each trigger a
+// separate AI call, while each caller still only gets results for the
+// question(s) it actually asked about.
+let pendingRecheckQueue = [];
+let pendingRecheckTimer = null;
+
+function enqueueBatchedRecheck(items, subject) {
+  return new Promise((resolve, reject) => {
+    pendingRecheckQueue.push({ items, subject, resolve, reject });
+    if (pendingRecheckTimer) return;
+
+    pendingRecheckTimer = setTimeout(async () => {
+      const batch = pendingRecheckQueue;
+      pendingRecheckQueue = [];
+      pendingRecheckTimer = null;
+
+      try {
+        const activeSubject = batch[0]?.subject;
+        const mergedItems = [];
+        const seenIds = new Set();
+
+        for (const entry of batch) {
+          for (const it of entry.items) {
+            const key = String(it.questionId ?? it.questionNumber);
+            if (!seenIds.has(key)) {
+              seenIds.add(key);
+              mergedItems.push(it);
+            }
+          }
+        }
+
+        const results = await recheckQuestionsBatch({
+          items: mergedItems,
+          subject: activeSubject,
+        });
+
+        const byId = new Map(results.map((r) => [Number(r.questionId), r]));
+        const byNum = new Map(results.map((r) => [Number(r.questionNumber), r]));
+
+        for (const entry of batch) {
+          const matched = entry.items.map(
+            (it) =>
+              byId.get(Number(it.questionId)) ||
+              byNum.get(Number(it.questionNumber)) || {
+                questionId: it.questionId,
+                questionNumber: it.questionNumber,
+                matchesCurrent: true,
+                discrepancyReason: "",
+                recheckedAnswer: it.verifiedAnswer,
+                recheckedSolution: it.verifiedSolution,
+                examinerNote: "Recheck completed.",
+              }
+          );
+          entry.resolve(matched);
+        }
+      } catch (err) {
+        for (const entry of batch) {
+          entry.reject(err);
+        }
+      }
+    }, 80);
+  });
+}
+
+// POST /api/exam/recheck - Recheck specific question(s) in a batch without altering other questions
+app.post("/api/exam/recheck", async (req, res) => {
+  const { subjectCode, items = [] } = req.body;
+  const subject = SYLLABI[subjectCode];
+  if (!subject) {
+    return res.status(400).json({ error: "Invalid subject selected." });
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: "No questions provided for recheck." });
+  }
+
+  try {
+    const results = await enqueueBatchedRecheck(items, subject);
+    res.json({ results });
+  } catch (err) {
+    console.error("Exam recheck error:", err);
+    res.status(500).json({ error: "Failed to recheck question(s)." });
   }
 });
 
@@ -772,6 +1015,12 @@ app.post("/api/exam/submit", async (req, res) => {
           questionId: qId,
           reason: "getQuestionById returned no matching row",
         });
+        continue;
+      }
+
+      if (record.scrapped) {
+        // Scrapped questions were never a valid exam item — skip grading
+        // them but don't treat this as an error for the rest of the paper.
         continue;
       }
 
