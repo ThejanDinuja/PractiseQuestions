@@ -327,6 +327,7 @@ export default function BatchExamPage({
       const enrichedAnswerSheet = (data.answerSheet || []).map((item, idx) => {
         const matchedQ =
           questionById.get(item.questionId) || paperData.questions?.[idx];
+        const fallbackMarks = Number(matchedQ?.marks) > 0 ? Number(matchedQ.marks) : 2;
         return {
           ...item,
           question:
@@ -334,6 +335,10 @@ export default function BatchExamPage({
             item.question_text ||
             matchedQ?.question ||
             "",
+          totalMarks:
+            Number(item.totalMarks) > 0
+              ? Number(item.totalMarks)
+              : fallbackMarks,
           scrapped: Boolean(matchedQ?.scrapped),
         };
       });
@@ -374,6 +379,14 @@ export default function BatchExamPage({
       setSubmittingPaper(false);
     }
   };
+
+  const computedTotalMarks = (paperData?.questions || []).reduce((sum, q) => {
+    const isScrapped =
+      Boolean(q.scrapped) ||
+      q.question === "Question was scrapped due to discrepancies";
+    if (isScrapped) return sum;
+    return sum + (Number(q.marks) > 0 ? Number(q.marks) : 2);
+  }, 0);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -528,6 +541,8 @@ export default function BatchExamPage({
             const isScrapped =
               Boolean(item.scrapped) ||
               item.question === "Question was scrapped due to discrepancies";
+            const itemTotalMarks =
+              Number(item.totalMarks) > 0 ? Number(item.totalMarks) : 2;
 
             return (
               <div
@@ -569,7 +584,7 @@ export default function BatchExamPage({
                           : "bg-amber-100 text-amber-900"
                       }`}
                     >
-                      {item.marksAwarded} / {item.totalMarks} Marks
+                      {item.marksAwarded} / {itemTotalMarks} Marks
                     </span>
                   </div>
                 </div>
@@ -584,7 +599,7 @@ export default function BatchExamPage({
                       <div className="text-sm sm:text-base text-slate-900">
                         <MathText text={item.question} />
                         <span className="ml-2 font-bold text-slate-600">
-                          [{item.totalMarks}]
+                          [{itemTotalMarks}]
                         </span>
                       </div>
 
@@ -748,7 +763,10 @@ export default function BatchExamPage({
                 </h2>
                 <p className="text-xs text-slate-300 mt-1">
                   {paperData.questions.length} questions •{" "}
-                  {paperData.totalMarks} total marks
+                  {Number(paperData.totalMarks) > 0
+                    ? Number(paperData.totalMarks)
+                    : computedTotalMarks}{" "}
+                  total marks
                 </p>
               </div>
 
@@ -769,6 +787,7 @@ export default function BatchExamPage({
 
             {paperData.questions.map((q) => {
               const r = responses[q.id] || { answer: "", working: "" };
+              const qMarks = Number(q.marks) > 0 ? Number(q.marks) : 2;
               const isScrapped =
                 Boolean(q.scrapped) ||
                 q.question === "Question was scrapped due to discrepancies";
@@ -784,7 +803,7 @@ export default function BatchExamPage({
                       {q.topicLabel ? ` • ${q.topicLabel}` : ""}
                     </span>
                     <span className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-full">
-                      [{q.marks} {q.marks === 1 ? "mark" : "marks"}]
+                      [{qMarks} {qMarks === 1 ? "mark" : "marks"}]
                     </span>
                   </div>
 
@@ -797,7 +816,7 @@ export default function BatchExamPage({
                       <div className="text-sm sm:text-base text-slate-900">
                         <MathText text={q.question} />
                         <span className="ml-2 font-bold text-slate-600">
-                          [{q.marks}]
+                          [{qMarks}]
                         </span>
                       </div>
 
