@@ -3,69 +3,124 @@ import { useParams, useNavigate, Navigate } from "react-router-dom";
 import {
   ArrowLeft,
   BookmarkCheck,
-  Trash2,
-  ChevronDown,
-  ChevronUp,
   CheckCircle2,
   XCircle,
   ShieldCheck,
   AlertTriangle,
-  Award,
+  ChevronDown,
+  ChevronUp,
+  Trash2,
+  RefreshCw,
+  Loader2,
 } from "lucide-react";
 import { getSubjectBySlug } from "../syllabus";
 import MathText from "../components/MathText";
 
-export const SAVED_PAPERS_STORAGE_KEY = "igcse_saved_exam_papers_v1";
+const STORAGE_PREFIX = "igcse_saved_papers_v1_";
 
-export function loadSavedPapersForSubject(subjectCode) {
+export function getSavedPapers(subjectCode) {
   try {
-    const raw = JSON.parse(localStorage.getItem(SAVED_PAPERS_STORAGE_KEY) || "{}");
-    return Array.isArray(raw[subjectCode]) ? raw[subjectCode] : [];
+    const raw = localStorage.getItem(`${STORAGE_PREFIX}${subjectCode}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
 export function saveCompletedPaper(subjectCode, paperRecord) {
-  if (!subjectCode || !paperRecord) return [];
+  if (!subjectCode || !paperRecord) return;
+  const existing = getSavedPapers(subjectCode);
+  const filtered = existing.filter((p) => p.id !== paperRecord.id);
+  const next = [paperRecord, ...filtered].slice(0, 50);
   try {
-    const raw = JSON.parse(localStorage.getItem(SAVED_PAPERS_STORAGE_KEY) || "{}");
-    const existing = Array.isArray(raw[subjectCode]) ? raw[subjectCode] : [];
-    const deduped = existing.filter((item) => item.id !== paperRecord.id);
-    const updated = [paperRecord, ...deduped].slice(0, 50);
-    raw[subjectCode] = updated;
-    localStorage.setItem(SAVED_PAPERS_STORAGE_KEY, JSON.stringify(raw));
-    return updated;
+    localStorage.setItem(`${STORAGE_PREFIX}${subjectCode}`, JSON.stringify(next));
   } catch (err) {
-    console.error("Failed to save completed exam paper:", err);
-    return [];
+    console.warn("Could not save paper to localStorage:", err);
   }
 }
 
-// Resolve the display text for one answer-sheet item, checking every place
-// the question text could plausibly live: the item itself (new/fixed server
-// responses), the paper's parallel `questions` array matched by id or
-// question number (not just array position, since order isn't guaranteed to
-// line up), and only falling back to the placeholder if none of those have it.
-function resolveQuestionText(item, paper, itemIdx) {
-  const qNum = item.questionNumber || itemIdx + 1;
+export function deleteSavedPaper(subjectCode, paperId) {
+  const existing = getSavedPapers(subjectCode);
+  const next = existing.filter((p) => p.id !== paperId);
+  try {
+    localStorage.setItem(`${STORAGE_PREFIX}${subjectCode}`, JSON.stringify(next));
+  } catch (err) {
+    console.warn("Could not delete saved paper:", err);
+  }
+  return next;
+}
 
-  const matchedQuestionObj =
-    (Array.isArray(paper.questions) &&
-      paper.questions.find(
+function normalizeAnswerSheetItems(paper, fallbackSubjectCode) {
+  const rawSheet = Array.isArray(paper?.answerSheet) ? paper.answerSheet : [];
+  const questions = Array.isArray(paper?.questions) ? paper.questions : [];
+
+  const sourceList =
+    rawSheet.length > 0
+      ? rawSheet
+      : questions.map((q, idx) => ({
+          questionId: q.id ?? null,
+          questionNumber: q.questionNumber ?? idx + 1,
+          question: q.question ?? q.question_text ?? "",
+          studentAnswer: "",
+          studentWorking: "",
+          verifiedAnswer: q.correct_answer ?? q.verifiedAnswer ?? "",
+          verifiedSolution: q.model_solution ?? q.verifiedSolution ?? "",
+          marksAwarded: 0,
+          totalMarks: Number(q.marks) > 0 ? Number(q.marks) : 2,
+          isFullyCorrect: false,
+          scrapped: Boolean(q.scrapped),
+        }));
+
+  return sourceList.map((item, idx) => {
+    const qNum = Number(item.questionNumber) || idx + 1;
+    const matchedQ =
+      questions.find(
         (q) =>
           (item.questionId != null && q.id === item.questionId) ||
-          (q.questionNumber != null && q.questionNumber === qNum)
-      )) ||
-    paper.questions?.[itemIdx];
+          Number(q.questionNumber) === qNum
+      ) || questions[idx] || {};
 
-  return (
-    item.question ||
-    item.question_text ||
-    matchedQuestionObj?.question ||
-    matchedQuestionObj?.question_text ||
-    "(Question text unavailable)"
-  );
+    const totalMarks =
+      Number(item.totalMarks) > 0
+        ? Number(item.totalMarks)
+        : Number(matchedQ.marks) > 0
+        ? Number(matchedQ.marks)
+        : 2;
+
+    return {
+      ...item,
+      subjectCode: item.subjectCode || paper?.subjectCode || fallbackSubjectCode,
+      batchId: item.batchId || paper?.batchId || paper?.id || null,
+      questionId: item.questionId ?? matchedQ.id ?? null,
+      questionNumber: qNum,
+      question:
+        item.question ||
+        item.question_text ||
+        matchedQ.question ||
+        matchedQ.question_text ||
+        "",
+      studentAnswer: item.studentAnswer ?? item.student_answer ?? "",
+      studentWorking: item.studentWorking ?? item.student_working ?? "",
+      verifiedAnswer:
+        item.verifiedAnswer ??
+        item.verified_answer ??
+        matchedQ.correct_answer ??
+        "",
+      verifiedSolution:
+        item.verifiedSolution ??
+        item.verified_solution ??
+        matchedQ.model_solution ??
+        "",
+      marksAwarded: Number(item.marksAwarded ?? item.marks_awarded ?? 0),
+      totalMarks,
+      isFullyCorrect: Boolean(item.isFullyCorrect ?? item.is_fully_correct),
+      scrapped:
+        Boolean(item.scrapped) ||
+        (item.question || matchedQ.question || "") ===
+          "Question was scrapped due to discrepancies",
+    };
+  });
 }
 
 export default function SavedPapersPage() {
@@ -74,55 +129,134 @@ export default function SavedPapersPage() {
   const subject = getSubjectBySlug(subjectSlug);
 
   const [papers, setPapers] = useState([]);
-  const [expandedPaperId, setExpandedPaperId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [expandedId, setExpandedId] = useState(null);
+  const [recheckingMap, setRecheckingMap] = useState({});
+  const [recheckResults, setRecheckResults] = useState({});
+  const [recheckErrors, setRecheckErrors] = useState({});
 
-  const refreshPapers = useCallback(() => {
+  const loadPapers = useCallback(async () => {
     if (!subject) return;
-    const loaded = loadSavedPapersForSubject(subject.code);
-    setPapers(loaded);
-    if (loaded.length > 0) {
-      setExpandedPaperId((prev) => prev || loaded[0].id);
+    setLoading(true);
+    const localList = getSavedPapers(subject.code);
+    setPapers(localList);
+    if (localList.length > 0) {
+      setExpandedId((prev) => prev || localList[0].id);
+    }
+
+    try {
+      const res = await fetch(
+        `/api/exam/saved-papers?subjectCode=${encodeURIComponent(subject.code)}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const dbPapers = Array.isArray(data.papers) ? data.papers : [];
+        const mergedMap = new Map();
+        for (const p of [...localList, ...dbPapers]) {
+          const key = p.batchId || p.id;
+          if (!mergedMap.has(key)) {
+            mergedMap.set(key, p);
+          } else {
+            const existing = mergedMap.get(key);
+            mergedMap.set(key, {
+              ...existing,
+              ...p,
+              answerSheet:
+                Array.isArray(p.answerSheet) && p.answerSheet.length > 0
+                  ? p.answerSheet
+                  : existing.answerSheet,
+            });
+          }
+        }
+        const merged = Array.from(mergedMap.values());
+        setPapers(merged);
+        if (merged.length > 0) {
+          setExpandedId((prev) => prev || merged[0].id);
+        }
+      }
+    } catch (err) {
+      console.warn("Could not fetch server saved papers:", err);
+    } finally {
+      setLoading(false);
     }
   }, [subject]);
 
   useEffect(() => {
-    refreshPapers();
-  }, [refreshPapers]);
+    loadPapers();
+  }, [loadPapers]);
 
   if (!subject) {
     return <Navigate to="/" replace />;
   }
 
-  const handleDeletePaper = (paperId) => {
-    try {
-      const raw = JSON.parse(
-        localStorage.getItem(SAVED_PAPERS_STORAGE_KEY) || "{}"
-      );
-      const nextList = (
-        Array.isArray(raw[subject.code]) ? raw[subject.code] : []
-      ).filter((p) => p.id !== paperId);
-      raw[subject.code] = nextList;
-      localStorage.setItem(SAVED_PAPERS_STORAGE_KEY, JSON.stringify(raw));
-      setPapers(nextList);
-      if (expandedPaperId === paperId) {
-        setExpandedPaperId(nextList[0]?.id || null);
-      }
-    } catch (err) {
-      console.error("Failed to delete paper:", err);
+  const handleDelete = (e, paperId) => {
+    e.stopPropagation();
+    const updated = deleteSavedPaper(subject.code, paperId);
+    setPapers(updated);
+    if (expandedId === paperId) {
+      setExpandedId(updated[0]?.id || null);
     }
   };
 
-  const handleClearAll = () => {
+  const handleRecheckQuestion = async (paper, item, idx) => {
+    const qNum = Number(item.questionNumber) || idx + 1;
+    const itemKey = `${paper.id}_${item.questionId ?? `q${qNum}_${idx}`}`;
+
+    setRecheckingMap((prev) => ({ ...prev, [itemKey]: true }));
+    setRecheckErrors((prev) => ({ ...prev, [itemKey]: "" }));
+
     try {
-      const raw = JSON.parse(
-        localStorage.getItem(SAVED_PAPERS_STORAGE_KEY) || "{}"
-      );
-      raw[subject.code] = [];
-      localStorage.setItem(SAVED_PAPERS_STORAGE_KEY, JSON.stringify(raw));
-      setPapers([]);
-      setExpandedPaperId(null);
+      const res = await fetch("/api/exam/recheck", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subjectCode: paper.subjectCode || subject.code,
+          items: [
+            {
+              batchId: item.batchId || paper.batchId || paper.id || null,
+              questionId: item.questionId ?? null,
+              questionNumber: qNum,
+              question: item.question,
+              totalMarks: item.totalMarks,
+              verifiedAnswer: item.verifiedAnswer,
+              verifiedSolution: item.verifiedSolution,
+              studentAnswer: item.studentAnswer || "",
+            },
+          ],
+        }),
+      });
+
+      const rawText = await res.text();
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(rawText.trim() || `Recheck failed (HTTP ${res.status})`);
+      }
+      if (!res.ok) {
+        throw new Error(data.error || `Recheck failed (HTTP ${res.status})`);
+      }
+
+      const matched =
+        (Array.isArray(data.results) &&
+          data.results.find(
+            (r) =>
+              (item.questionId != null &&
+                Number(r.questionId) === Number(item.questionId)) ||
+              Number(r.questionNumber) === qNum
+          )) ||
+        data.results?.[0];
+
+      if (matched) {
+        setRecheckResults((prev) => ({ ...prev, [itemKey]: matched }));
+      }
     } catch (err) {
-      console.error("Failed to clear saved papers:", err);
+      setRecheckErrors((prev) => ({
+        ...prev,
+        [itemKey]: err.message || "Failed to recheck question.",
+      }));
+    } finally {
+      setRecheckingMap((prev) => ({ ...prev, [itemKey]: false }));
     }
   };
 
@@ -131,275 +265,306 @@ export default function SavedPapersPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => navigate(`/${subject.slug}`)}
+          onClick={() => navigate(`/${subject.slug}/batch`)}
           className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-slate-900 bg-white px-3.5 py-2 rounded-xl border border-slate-200 hover:border-slate-300 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
-          Back to {subject.name}
+          Back to Batch Exam
         </button>
 
-        {papers.length > 0 && (
-          <button
-            type="button"
-            onClick={handleClearAll}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold hover:bg-rose-100 transition-colors"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Clear All Saved Papers
-          </button>
-        )}
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-600 mb-1">
-            <BookmarkCheck className="w-4 h-4" />
-            Completed Exam Archive
-          </div>
-          <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
-            Saved {subject.name} ({subject.code}) Papers
-          </h2>
-          <p className="text-sm text-slate-500 mt-1">
-            Every completed batch paper is saved here with all questions, your
-            attempts, cross-checks, and full answers.
-          </p>
-        </div>
-
-        <div className="bg-slate-50 border border-slate-200/80 rounded-xl px-4 py-2.5 text-center shrink-0">
-          <div className="text-lg font-extrabold text-slate-900">
-            {papers.length}
-          </div>
-          <div className="text-[11px] uppercase tracking-wide text-slate-500">
-            Saved Sets
-          </div>
+        <div className="inline-flex items-center gap-2 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3.5 py-2 rounded-xl">
+          <BookmarkCheck className="w-4 h-4" />
+          {subject.name} ({subject.code}) — Saved Papers
         </div>
       </div>
 
-      {papers.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3 shadow-sm">
-          <Award className="w-8 h-8 text-slate-400 mx-auto" />
-          <div className="text-base font-bold text-slate-800">
-            No saved exam papers yet
-          </div>
-          <p className="text-sm text-slate-500 max-w-md mx-auto">
-            Start a Batch Exam Paper in {subject.name} and click{" "}
-            <span className="font-semibold text-slate-700">End Paper</span> when
-            finished—your full question and answer set will be saved here.
+      {loading && papers.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-12 flex items-center justify-center gap-2 text-sm text-slate-500">
+          <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+          Loading saved papers...
+        </div>
+      ) : papers.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2">
+          <p className="text-sm font-bold text-slate-800">
+            No saved papers yet for {subject.name}.
           </p>
-          <button
-            type="button"
-            onClick={() => navigate(`/${subject.slug}/batch`)}
-            className="mt-2 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 transition-colors"
-          >
-            Start Batch Exam Paper
-          </button>
+          <p className="text-xs text-slate-500">
+            Complete a batch exam and click &ldquo;End Paper&rdquo; to save it
+            here.
+          </p>
         </div>
       ) : (
         <div className="space-y-4">
-          {papers.map((paper, idx) => {
-            const isOpen = expandedPaperId === paper.id;
-            const sheetItems = Array.isArray(paper.answerSheet)
-              ? paper.answerSheet
-              : [];
+          {papers.map((paper, pIdx) => {
+            const isExpanded = expandedId === paper.id;
+            const normalizedSheet = normalizeAnswerSheetItems(
+              paper,
+              subject.code
+            );
+            const totalEarned =
+              paper.totalEarned ??
+              normalizedSheet.reduce(
+                (s, x) => s + Number(x.marksAwarded || 0),
+                0
+              );
+            const totalPossible =
+              paper.totalPossible ??
+              normalizedSheet.reduce(
+                (s, x) => s + Number(x.totalMarks || 0),
+                0
+              );
+            const percentage =
+              paper.percentage ??
+              (totalPossible > 0
+                ? Math.round((totalEarned / totalPossible) * 100)
+                : 0);
 
             return (
               <div
-                key={paper.id}
+                key={paper.id || pIdx}
                 className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
               >
-                <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedPaperId(isOpen ? null : paper.id)
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    setExpandedId(isExpanded ? null : paper.id)
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setExpandedId(isExpanded ? null : paper.id);
                     }
-                    className="flex items-center gap-3 text-left flex-1 min-w-[220px]"
-                  >
+                  }}
+                  className="px-5 py-4 bg-slate-50 hover:bg-slate-100/70 transition-colors cursor-pointer flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3">
                     <span className="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-slate-900 text-white">
-                      #{papers.length - idx}
+                      #{papers.length - pIdx}
                     </span>
                     <div>
-                      <div className="text-sm sm:text-base font-bold text-slate-900">
+                      <div className="text-sm font-extrabold text-slate-900">
                         {paper.topicName || "Mixed Questions"} •{" "}
-                        {sheetItems.length} Questions
+                        {normalizedSheet.length}{" "}
+                        {normalizedSheet.length === 1
+                          ? "Question"
+                          : "Questions"}
                       </div>
                       <div className="text-xs text-slate-500">
-                        {paper.completedAtFormatted} • Difficulty:{" "}
-                        <span className="capitalize font-semibold text-slate-700">
+                        {paper.completedAtFormatted || ""} • Difficulty:{" "}
+                        <span className="capitalize">
                           {paper.difficulty || "mixed"}
                         </span>
                       </div>
                     </div>
-                  </button>
+                  </div>
 
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs sm:text-sm font-extrabold px-3 py-1 rounded-full bg-indigo-100 text-indigo-800">
-                      {paper.totalEarned} / {paper.totalPossible} (
-                      {paper.percentage}%)
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-xs font-extrabold px-3 py-1 rounded-full bg-indigo-100 text-indigo-900">
+                      {totalEarned} / {totalPossible} ({percentage}%)
                     </span>
-
                     <button
                       type="button"
-                      onClick={() => handleDeletePaper(paper.id)}
-                      title="Delete this saved paper"
-                      className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                      onClick={(e) => handleDelete(e, paper.id)}
+                      title="Delete saved paper"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedPaperId(isOpen ? null : paper.id)
-                      }
-                      className="p-2 rounded-lg text-slate-600 hover:bg-slate-200/70 transition-colors"
-                    >
-                      {isOpen ? (
-                        <ChevronUp className="w-4 h-4" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4" />
-                      )}
-                    </button>
+                    {isExpanded ? (
+                      <ChevronUp className="w-4 h-4 text-slate-500" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-slate-500" />
+                    )}
                   </div>
                 </div>
 
-                {isOpen && (
-                  <div className="p-5 sm:p-6 space-y-6">
-                    {sheetItems.map((item, itemIdx) => {
-                      const questionText = resolveQuestionText(
-                        item,
-                        paper,
-                        itemIdx
-                      );
+                {isExpanded && (
+                  <div className="p-5 sm:p-6 space-y-6 border-t border-slate-200">
+                    {normalizedSheet.map((item, idx) => {
+                      const qNum = Number(item.questionNumber) || idx + 1;
+                      const itemKey = `${paper.id}_${
+                        item.questionId ?? `q${qNum}_${idx}`
+                      }`;
+                      const isRechecking = Boolean(recheckingMap[itemKey]);
+                      const recheckInfo = recheckResults[itemKey];
+                      const recheckErr = recheckErrors[itemKey];
 
                       return (
                         <div
-                          key={item.questionId ?? itemIdx}
-                          className="rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 bg-white"
+                          key={itemKey}
+                          className="rounded-2xl border border-slate-200 overflow-hidden"
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-                              {item.isFullyCorrect ? (
+                              {item.scrapped ? (
+                                <AlertTriangle className="w-5 h-5 text-amber-600" />
+                              ) : item.isFullyCorrect ? (
                                 <CheckCircle2 className="w-5 h-5 text-emerald-600" />
                               ) : (
                                 <XCircle className="w-5 h-5 text-rose-600" />
                               )}
-                              <span>
-                                Question {item.questionNumber || itemIdx + 1}
-                              </span>
+                              <span>Question {qNum}</span>
                             </div>
-                            <span
-                              className={`text-xs font-extrabold px-3 py-1 rounded-full ${
-                                item.isFullyCorrect
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : "bg-amber-100 text-amber-900"
-                              }`}
-                            >
-                              {item.marksAwarded} / {item.totalMarks} Marks
-                            </span>
-                          </div>
 
-                          <div className="rounded-xl bg-slate-50/90 border border-slate-200/90 p-4 space-y-1">
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                              Question
-                            </div>
-                            <div className="text-sm sm:text-base text-slate-900 font-medium">
-                              <MathText text={questionText} />
-                              <span className="ml-2 font-bold text-slate-600">
-                                [{item.totalMarks}]
-                              </span>
-                            </div>
-                          </div>
-
-                          <div
-                            className={`rounded-xl p-3 border text-xs flex items-start gap-2 ${
-                              item.crossCheck?.consistent !== false
-                                ? "bg-emerald-50/60 border-emerald-200 text-emerald-900"
-                                : "bg-amber-50 border-amber-300 text-amber-950"
-                            }`}
-                          >
-                            {item.crossCheck?.consistent !== false ? (
-                              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                            ) : (
-                              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                            )}
-                            <div>
-                              <span className="font-bold">Cross-Check: </span>
-                              <MathText
-                                text={
-                                  item.crossCheck?.note ||
-                                  "Verified consistent with question"
-                                }
-                              />
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1">
-                              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                Your Answer
-                              </div>
-                              <div className="text-slate-900 font-medium whitespace-pre-line">
-                                {item.studentAnswer || "(No final answer entered)"}
-                              </div>
-                              {item.studentWorking && (
-                                <div className="pt-2 mt-2 border-t border-slate-200/80 text-xs text-slate-600 whitespace-pre-line font-mono">
-                                  {item.studentWorking}
-                                </div>
+                            <div className="flex items-center gap-2">
+                              {!item.scrapped && (
+                                <button
+                                  type="button"
+                                  disabled={isRechecking}
+                                  onClick={() =>
+                                    handleRecheckQuestion(paper, item, idx)
+                                  }
+                                  className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition-colors"
+                                >
+                                  <RefreshCw
+                                    className={`w-3.5 h-3.5 ${
+                                      isRechecking ? "animate-spin" : ""
+                                    }`}
+                                  />
+                                  {isRechecking ? "Rechecking..." : "Recheck"}
+                                </button>
                               )}
-                            </div>
-
-                            <div className="rounded-xl bg-indigo-50/50 border border-indigo-200/80 p-3.5 space-y-1.5">
-                              <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
-                                Answer & Model Solution
-                              </div>
-                              <div className="font-bold text-slate-900">
-                                <MathText text={item.verifiedAnswer} />
-                              </div>
-                              <div className="text-xs text-slate-700 pt-1">
-                                <MathText text={item.verifiedSolution} />
-                              </div>
+                              <span
+                                className={`text-xs font-extrabold px-3 py-1 rounded-full ${
+                                  item.isFullyCorrect
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-amber-100 text-amber-900"
+                                }`}
+                              >
+                                {item.marksAwarded} / {item.totalMarks} Marks
+                              </span>
                             </div>
                           </div>
 
-                          {Array.isArray(item.markBreakdown) &&
-                            item.markBreakdown.length > 0 && (
-                              <div className="space-y-1.5">
-                                <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                                  Mark-by-Mark Breakdown
+                          <div className="p-4 sm:p-5 space-y-4">
+                            {item.scrapped ? (
+                              <div className="rounded-xl p-4 bg-amber-50 border border-amber-300 text-amber-950 text-sm font-bold">
+                                Question was scrapped due to discrepancies
+                              </div>
+                            ) : (
+                              <>
+                                <div className="text-sm sm:text-base text-slate-900">
+                                  <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                                    Question
+                                  </span>
+                                  <MathText text={item.question} />
+                                  <span className="ml-2 font-bold text-slate-600">
+                                    [{item.totalMarks}]
+                                  </span>
                                 </div>
-                                <div className="space-y-1.5">
-                                  {item.markBreakdown.map((m, mIdx) => (
-                                    <div
-                                      key={mIdx}
-                                      className={`p-2.5 rounded-xl border flex items-start gap-2.5 text-xs ${
-                                        m.earned
-                                          ? "bg-emerald-50/50 border-emerald-200"
-                                          : "bg-rose-50/50 border-rose-200"
-                                      }`}
-                                    >
-                                      <span
-                                        className={`font-extrabold px-2 py-0.5 rounded-md shrink-0 ${
-                                          m.earned
-                                            ? "bg-emerald-600 text-white"
-                                            : "bg-rose-600 text-white"
-                                        }`}
-                                      >
-                                        {m.code} {m.earned ? "✓" : "✗"}
-                                      </span>
-                                      <div className="space-y-0.5">
-                                        <div className="font-semibold text-slate-900">
-                                          <MathText text={m.criterion} />
+
+                                {recheckErr && (
+                                  <div className="rounded-xl p-3 border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold">
+                                    {recheckErr}
+                                  </div>
+                                )}
+
+                                {recheckInfo && (
+                                  <div
+                                    className={`rounded-xl p-3.5 border text-xs space-y-1.5 ${
+                                      recheckInfo.matchesCurrent
+                                        ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                                        : "bg-amber-50 border-amber-300 text-amber-950"
+                                    }`}
+                                  >
+                                    <div className="font-bold">
+                                      {recheckInfo.matchesCurrent
+                                        ? "Recheck Passed: Answer matches current verified answer."
+                                        : "Recheck Flagged Discrepancy: Answer differs from current verified answer."}
+                                    </div>
+                                    {!recheckInfo.matchesCurrent &&
+                                      recheckInfo.discrepancyReason && (
+                                        <div>
+                                          <span className="font-semibold">
+                                            Issue found:{" "}
+                                          </span>
+                                          <MathText
+                                            text={recheckInfo.discrepancyReason}
+                                          />
                                         </div>
-                                        <div className="text-xs text-slate-600">
-                                          <MathText text={m.comment} />
+                                      )}
+                                    {!recheckInfo.matchesCurrent && (
+                                      <div className="pt-1 border-t border-amber-200/80 space-y-1">
+                                        <div>
+                                          <span className="font-bold">
+                                            Rechecked Answer:{" "}
+                                          </span>
+                                          <MathText
+                                            text={recheckInfo.recheckedAnswer}
+                                          />
+                                        </div>
+                                        <div>
+                                          <span className="font-bold">
+                                            Rechecked Solution:{" "}
+                                          </span>
+                                          <MathText
+                                            text={recheckInfo.recheckedSolution}
+                                          />
                                         </div>
                                       </div>
+                                    )}
+                                  </div>
+                                )}
+
+                                {item.crossCheck && (
+                                  <div
+                                    className={`rounded-xl p-3 border text-xs flex items-start gap-2.5 ${
+                                      item.crossCheck.consistent !== false
+                                        ? "bg-emerald-50/60 border-emerald-200 text-emerald-900"
+                                        : "bg-amber-50 border-amber-300 text-amber-950"
+                                    }`}
+                                  >
+                                    {item.crossCheck.consistent !== false ? (
+                                      <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                                    ) : (
+                                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                    )}
+                                    <div>
+                                      <span className="font-bold">
+                                        Cross-Check:{" "}
+                                      </span>
+                                      <MathText
+                                        text={
+                                          item.crossCheck.note ||
+                                          "Verified consistent with question"
+                                        }
+                                      />
                                     </div>
-                                  ))}
+                                  </div>
+                                )}
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1">
+                                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                      Your Answer
+                                    </div>
+                                    <div className="text-slate-900 font-medium whitespace-pre-line">
+                                      {item.studentAnswer ||
+                                        "(No final answer entered)"}
+                                    </div>
+                                    {item.studentWorking && (
+                                      <div className="pt-2 mt-2 border-t border-slate-200/80 text-xs text-slate-600 whitespace-pre-line font-mono">
+                                        {item.studentWorking}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="rounded-xl bg-indigo-50/50 border border-indigo-200/80 p-3.5 space-y-1.5">
+                                    <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                                      Answer & Model Solution
+                                    </div>
+                                    <div className="font-bold text-slate-900">
+                                      <MathText text={item.verifiedAnswer} />
+                                    </div>
+                                    <div className="text-xs text-slate-700 pt-1">
+                                      <MathText text={item.verifiedSolution} />
+                                    </div>
+                                  </div>
                                 </div>
-                              </div>
+                              </>
                             )}
+                          </div>
                         </div>
                       );
                     })}

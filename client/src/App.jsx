@@ -39,7 +39,8 @@ function AppShell() {
   const isSessionsRoute = Boolean(matchedSubject && pathParts[1] === "sessions");
   const isBatchRoute = Boolean(matchedSubject && pathParts[1] === "batch");
   const isSavedPapersRoute = Boolean(
-    matchedSubject && pathParts[1] === "saved-papers"
+    matchedSubject &&
+      (pathParts[1] === "saved-papers" || pathParts[1] === "savedpapers")
   );
   const activeTopicObj =
     matchedSubject &&
@@ -360,7 +361,11 @@ function AppShell() {
           />
           <Route
             path="/:subjectSlug/saved-papers"
-            element={<SavedPapersPage />}
+            element={<SavedPapersPage stats={stats} />}
+          />
+          <Route
+            path="/:subjectSlug/savedpapers"
+            element={<SavedPapersPage stats={stats} />}
           />
           <Route
             path="/:subjectSlug/batch"
